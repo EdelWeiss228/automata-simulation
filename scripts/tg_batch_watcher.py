@@ -465,13 +465,6 @@ def batch_alive(batch):
     return bool(rust_batch_pids(batch))
 
 
-def batch_elapsed_seconds(batch):
-    if batch.service:
-        return service_elapsed_seconds(service_state(batch))
-    pid = batch_pid(batch)
-    return process_elapsed_seconds(pid) if pid else 0
-
-
 def format_duration(seconds):
     seconds = max(0, int(seconds))
     days, rem = divmod(seconds, 86400)
