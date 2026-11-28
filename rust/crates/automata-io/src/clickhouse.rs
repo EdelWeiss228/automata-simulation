@@ -192,9 +192,15 @@ impl ClickHouseClient {
     /// restored population, which keeps the stable `agent_id` assignment and
     /// avoids duplicates after a crash in the middle of a rotation.
     pub fn delete_registry(&self, run_id: Uuid) -> Result<(), ClickHouseError> {
+        self.delete_run("agent_registry", run_id)
+    }
+
+    /// Removes every row of a run from a run-scoped table.  Used for derived
+    /// tables such as `simulation_days` that are rebuilt on every open.
+    pub fn delete_run(&self, table: &str, run_id: Uuid) -> Result<(), ClickHouseError> {
         let query = format!(
-            "ALTER TABLE {}.agent_registry DELETE WHERE run_id = '{}' SETTINGS mutations_sync = 1",
-            self.config.database, run_id
+            "ALTER TABLE {}.{} DELETE WHERE run_id = '{}' SETTINGS mutations_sync = 1",
+            self.config.database, table, run_id
         );
         self.execute(&query).map(|_| ())
     }

@@ -63,7 +63,24 @@ CREATE TABLE IF NOT EXISTS simulation_runs (
 ) ENGINE = MergeTree()
 ORDER BY (start_time, run_id);
 
--- Таблица 6: Метрики скорости для сравнения Python и Rust
+-- Таблица 6: Календарь прогона (реальные даты и воскресенья)
+--
+-- v3 пропускает июль и август, поэтому `day_id % 7` больше не является
+-- воскресеньем после первого учебного года.  Аналитика берёт день недели
+-- отсюда, а не выводит его из `day_id`.
+CREATE TABLE IF NOT EXISTS simulation_days (
+    run_id UUID Codec(ZSTD(3)),
+    day_id UInt32 Codec(DoubleDelta),
+    date Date,
+    weekday UInt8,                       -- 0 = воскресенье, 1 = понедельник, ...
+    is_sunday UInt8,
+    academic_year Int16,
+    semester_index UInt8,
+    semester LowCardinality(String)
+) ENGINE = MergeTree()
+ORDER BY (run_id, day_id);
+
+-- Таблица 7: Метрики скорости для сравнения Python и Rust
 CREATE TABLE IF NOT EXISTS run_timings (
     run_id UUID,
     scenario String,

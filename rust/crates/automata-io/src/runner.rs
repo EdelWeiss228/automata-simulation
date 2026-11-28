@@ -29,7 +29,7 @@ use std::time::Instant;
 
 use automata_core::{EmotionAxis, RelationAxis};
 use automata_university::runtime::SnapshotError;
-use automata_university::{University, UniversityConfig};
+use automata_university::{Calendar, University, UniversityConfig};
 
 use crate::clickhouse::{ClickHouseClient, ClickHouseConfig, ClickHouseError};
 use crate::csv::{CsvFile, CsvRow};
@@ -45,6 +45,7 @@ pub const INTERACTIONS_FILE: &str = "interactions.csv";
 pub const STATES_FILE: &str = "agent_states.csv";
 pub const RELATIONS_FILE: &str = "agent_relations.csv";
 pub const REGISTRY_FILE: &str = "agent_registry.csv";
+pub const DAYS_FILE: &str = "simulation_days.csv";
 
 const CLEANUP_SLOT_ID: u32 = automata_university::DAY_SLOTS.len() as u32;
 
@@ -79,6 +80,16 @@ const REGISTRY_COLUMNS: [&str; 6] = [
     "name",
     "group_id",
     "archetype",
+];
+const DAY_COLUMNS: [&str; 8] = [
+    "run_id",
+    "day_id",
+    "date",
+    "weekday",
+    "is_sunday",
+    "academic_year",
+    "semester_index",
+    "semester",
 ];
 const SIMULATION_RUN_COLUMNS: [&str; 5] = [
     "run_id",
@@ -337,6 +348,7 @@ fn ensure_clean_directory(directory: &Path) -> Result<(), RunError> {
         STATES_FILE,
         RELATIONS_FILE,
         REGISTRY_FILE,
+        DAYS_FILE,
         MANIFEST_FILE,
     ] {
         if directory.join(file).exists() {
@@ -892,9 +904,16 @@ fn open_inner(
         // the registry makes the fresh and resumed paths idempotent.
         client.delete_days(run_id, resume_days)?;
         client.delete_registry(run_id)?;
+        // The calendar is derived from `start_year` and the requested horizon,
+        // so it is rebuilt instead of checkpointed.  This keeps `day_id`
+        // weekdays correct even when v3 skips July and August.
+        client.delete_run("simulation_days", run_id)?;
+        let calendar = calendar_rows(&run_id.to_string(), options.start_year, options.days);
+        client.insert("simulation_days", &DAY_COLUMNS, &calendar)?;
     }
 
     truncate_csvs(options, manifest)?;
+    write_calendar_csv(options, manifest)?;
     let interactions_csv = CsvFile::open(
         options.output_dir.join(INTERACTIONS_FILE),
         Some(&INTERACTION_COLUMNS[..]),
@@ -1033,7 +1052,52 @@ fn parse_hex_u64(value: &str) -> Option<u64> {
     u64::from_str_radix(digits, 16).ok()
 }
 
+fn calendar_rows(run_id: &str, start_year: i32, days: u32) -> String {
+    let mut buffer = String::new();
+    let mut row = CsvRow::new();
+    for day in Calendar::new(start_year).take(days as usize) {
+        row.clear();
+        row.field(run_id)
+            .display(day.day_id)
+            .field(&format!(
+                "{:04}-{:02}-{:02}",
+                day.date.year, day.date.month, day.date.day
+            ))
+            .display(day.weekday.index())
+            .display(u8::from(day.is_sunday))
+            .display(day.academic_year)
+            .display(day.semester_index)
+            .field(day.semester.key());
+        buffer.push_str(row.finish());
+    }
+    buffer
+}
+
+/// Writes the full day calendar next to the event CSVs.  The file is rebuilt
+/// on every open, so a resumed run always has the calendar of the requested
+/// horizon rather than a truncated tail.
+fn write_calendar_csv(options: &RunOptions, manifest: &mut Manifest) -> Result<(), RunError> {
+    if !options.csv_enabled {
+        return Ok(());
+    }
+    let run_id = manifest.run_id()?.to_string();
+    let mut text = String::from(
+        "run_id,day_id,date,weekday,is_sunday,academic_year,semester_index,semester\n",
+    );
+    text.push_str(&calendar_rows(&run_id, options.start_year, options.days));
+    fs::write(options.output_dir.join(DAYS_FILE), &text)?;
+    manifest.set_u64("csv_days_bytes", text.len() as u64);
+    Ok(())
+}
+
 fn truncate_csvs(options: &RunOptions, manifest: &Manifest) -> Result<(), RunError> {
+    // ClickHouse-only runs do not write CSV rows.  Their files may still hold
+    // only a header, or even be empty after a hard kill that lost the buffered
+    // header, while the checkpoint remembers the header size.  Resuming must
+    // not depend on those files in that mode.
+    if !options.csv_enabled {
+        return Ok(());
+    }
     for (file, key) in [
         (INTERACTIONS_FILE, "csv_interactions_bytes"),
         (STATES_FILE, "csv_states_bytes"),
@@ -1329,6 +1393,36 @@ mod tests {
     }
 
     #[test]
+    fn no_csv_resume_ignores_lost_csv_files() {
+        let directory = temporary_directory("no-csv-resume");
+        let mut options = short_options(&directory, 2);
+        options.csv_enabled = false;
+        let outcome = run(&options).expect("first run");
+        assert!(outcome.completed);
+
+        // A hard kill can lose the buffered CSV headers even though the
+        // checkpoint recorded their sizes.  Extending the run in ClickHouse
+        // only mode must not depend on those files.
+        for file in [
+            INTERACTIONS_FILE,
+            STATES_FILE,
+            RELATIONS_FILE,
+            REGISTRY_FILE,
+        ] {
+            fs::write(directory.join(file), b"").expect("drop csv header");
+        }
+
+        let mut options = short_options(&directory, 4);
+        options.csv_enabled = false;
+        let extended = run(&options).expect("extended no-csv run");
+        assert!(extended.completed);
+        assert_eq!(extended.days_completed, 4);
+        assert!(extended.resumed);
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
     fn checkpoint_restore_discards_uncommitted_counters() {
         let scenario = Scenario::from_number(55, 42).expect("scenario");
         let mut manifest = Manifest::new(&scenario, 2024, 1, 0.3, 100);
@@ -1371,5 +1465,41 @@ mod tests {
         assert_eq!(manifest.u64_field("csv_states_bytes").unwrap(), 2_000);
         assert_eq!(manifest.u64_field("csv_relations_bytes").unwrap(), 3_000);
         assert_eq!(manifest.u64_field("csv_registry_bytes").unwrap(), 0);
+    }
+
+    #[test]
+    fn calendar_rows_keep_real_weekdays_across_the_summer_gap() {
+        let rows = calendar_rows("00000000-0000-0000-0000-000000000000", 2024, 1213);
+        let lines: Vec<&str> = rows.lines().collect();
+        assert_eq!(lines.len(), 1213);
+
+        // 1 September 2024 is a Sunday, so `day_id % 7` is correct only for
+        // the first academic year.
+        assert!(lines[0].ends_with(",0,2024-09-01,0,1,2024,1,AUTUMN"));
+        // 30 June 2025 is a Monday and the last day before the summer gap.
+        assert!(lines[302].ends_with(",302,2025-06-30,1,0,2024,2,SPRING"));
+        // 1 September 2025 is a Monday, not a Sunday: day_id 303 proves that
+        // the calendar, not `day_id % 7`, must be used after the gap.
+        assert!(lines[303].ends_with(",303,2025-09-01,1,0,2025,3,AUTUMN"));
+    }
+
+    #[test]
+    fn run_writes_the_calendar_csv() {
+        let directory = temporary_directory("calendar-csv");
+        let options = short_options(&directory, 2);
+        let outcome = run(&options).expect("run");
+        assert!(outcome.completed);
+
+        let text = fs::read_to_string(directory.join(DAYS_FILE)).expect("calendar csv");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "header plus two simulated days");
+        assert!(lines[0].starts_with("run_id,day_id,date,weekday,is_sunday"));
+        assert!(lines[1].contains(",2024-09-01,0,1,"));
+        assert!(lines[2].contains(",2024-09-02,1,0,"));
+
+        let manifest = Manifest::load(&directory.join(MANIFEST_FILE)).expect("manifest");
+        assert!(manifest.u64_field("csv_days_bytes").unwrap() > 0);
+
+        fs::remove_dir_all(&directory).unwrap();
     }
 }

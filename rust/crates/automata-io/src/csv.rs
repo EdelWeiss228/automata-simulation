@@ -85,6 +85,10 @@ impl CsvFile {
                 row.field(field);
             }
             csv.write_row(&mut row)?;
+            // A ClickHouse-only run never writes rows and therefore never
+            // flushes explicitly; keep the header on disk even if the process
+            // is killed before a clean shutdown.
+            csv.flush()?;
         }
         Ok(csv)
     }
