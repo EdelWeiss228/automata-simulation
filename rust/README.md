@@ -1,9 +1,9 @@
 # automata v3 Rust backend
 
 The Rust backend for v3: a dependency-free simulation kernel, the university
-world, and the I/O layer that writes resumable CSV/ClickHouse runs.  Python
-stays responsible for analytics and Telegram; the web frontend is still a
-separate stage.
+world, the I/O layer that writes resumable CSV/ClickHouse runs, and a
+read-only HTTP API with a React/Vite dashboard.  Python stays responsible for
+analytics and Telegram.
 
 ## What is implemented
 
@@ -44,6 +44,9 @@ separate stage.
 - a resumable single-scenario runner: snapshot every N days, rollback to the
   last checkpoint, registry rebuild after a resume, `CLEANUP` states/relations
   and per-slot interactions;
+- a `simulation_days` calendar table and CSV: real dates, weekdays and
+  `is_sunday`, rebuilt on every open so the summer gap never breaks the
+  weekday mapping;
 - a sequential batch runner that skips completed scenarios, resumes failed or
   interrupted ones, and writes a `batch.txt` summary.
 
@@ -105,6 +108,14 @@ restart):
 cargo run --release -p automata-cli -- batch \
   --output-dir data/v3 --days 1213 --threads 8 \
   --checkpoint-every 30 --clickhouse
+```
+
+After the batch, run the v3 analytics against the `automata_v3` cohort views
+(the script waits for 54 completed manifests and writes to
+`data/v3/analysis` and `data/v3/plots`):
+
+```sh
+python scripts/run_v3_analysis.py
 ```
 
 `--clickhouse` reads `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`,

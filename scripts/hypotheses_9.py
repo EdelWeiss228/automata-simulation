@@ -34,13 +34,15 @@ import pandas as pd
 import seaborn as sns
 from scipy import stats
 
+import cohort
+
 warnings.filterwarnings("ignore")
 matplotlib.rcParams["font.family"] = "DejaVu Sans"
 matplotlib.rcParams["axes.unicode_minus"] = False
 
 ROOT = Path(__file__).resolve().parent.parent
-PLOTS_DIR  = ROOT / "data" / "plots"
-OUTPUT_DIR = ROOT / "data" / "output"
+PLOTS_DIR  = cohort.PLOTS_DIR
+OUTPUT_DIR = cohort.OUTPUT_DIR
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -102,7 +104,8 @@ class Hypotheses9:
         print("🔌  Подключение к ClickHouse…", flush=True)
         self.db = clickhouse_connect.get_client(
             host=host, port=port, username=user, password=password,
-            secure=secure, autogenerate_session_id=False,
+            secure=secure, database=cohort.DATABASE,
+            autogenerate_session_id=False,
             connect_timeout=120, send_receive_timeout=read_timeout,
         )
         self._parts: List[str] = []

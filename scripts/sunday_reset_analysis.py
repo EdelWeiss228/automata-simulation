@@ -31,10 +31,12 @@ import seaborn as sns
 from scipy import stats
 from scipy.optimize import curve_fit
 
+import cohort
+
 # ──────────────────────────────── КОНФИГУРАЦИЯ ───────────────────────────────
 
-PLOTS_DIR = Path("data/plots")
-OUTPUT_DIR = Path("data/output")
+PLOTS_DIR = cohort.PLOTS_DIR
+OUTPUT_DIR = cohort.OUTPUT_DIR
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -144,7 +146,7 @@ class SundayResetAnalyzer:
 
         self.client = clickhouse_connect.get_client(
             host=host, port=port, username=username, password=password,
-            secure=secure,
+            secure=secure, database=cohort.DATABASE,
         )
         print("✅  Подключение к ClickHouse установлено.")
 
@@ -153,6 +155,75 @@ class SundayResetAnalyzer:
         if "run_id" in df.columns:
             df["run_id"] = df["run_id"].astype(str)
         return df
+
+    def _sundays_cte(self) -> str:
+        """CTEs for Sundays and the surrounding [-3, -1] / [+1, +6] windows.
+
+        v2 used a fixed 7-day week.  v3 skips July and August, so the real
+        dates come from ``simulation_days``; ``day_id % 7`` is wrong after the
+        first academic year.  The first two Sundays are excluded so the
+        [-3, -1] window does not overlap the days 1--6 used for the baseline.
+
+        The v3 window also requires the real date difference to equal the
+        offset.  Without it the days after the last June Sunday would be
+        silently taken from September, because ``day_id`` is dense across the
+        summer gap.
+        """
+        if cohort.COHORT == "v3":
+            return f"""
+            calendar AS (
+                SELECT day_id,
+                       any(date) AS date,
+                       any(is_sunday) AS is_sunday
+                FROM simulation_days
+                GROUP BY day_id
+            ),
+            sundays AS (
+                SELECT day_id AS sunday_day, date AS sunday_date
+                FROM calendar
+                WHERE is_sunday = 1 AND day_id >= 14
+            ),
+            windows AS (
+                SELECT
+                    w.sunday_day,
+                    w.target_day,
+                    w.offset
+                FROM (
+                    SELECT
+                        sunday_day,
+                        sunday_date,
+                        offset,
+                        sunday_day + offset AS target_day
+                    FROM sundays
+                    CROSS JOIN (
+                        SELECT number - 3 AS offset
+                        FROM numbers(10)
+                    ) offsets
+                    WHERE offset != 0
+                      AND sunday_day + offset BETWEEN 1 AND {self.max_day}
+                ) w
+                INNER JOIN calendar c ON c.day_id = w.target_day
+                WHERE dateDiff('day', w.sunday_date, c.date) = w.offset
+            )"""
+        sunday_count = max(int(self.max_day / WEEK_LEN) - 1, 0)
+        return f"""
+            sundays AS (
+                SELECT number * {WEEK_LEN} AS sunday_day
+                FROM numbers(2, {sunday_count})
+            ),
+            windows AS (
+                SELECT
+                    sunday_day,
+                    sunday_day + offset AS target_day,
+                    offset
+                FROM sundays
+                CROSS JOIN (
+                    SELECT number - 3 AS offset
+                    FROM numbers(10)
+                ) offsets
+                WHERE offset != 0
+                  AND sunday_day + offset BETWEEN 1 AND {self.max_day}
+            )"""
 
     # ─────────────────── ШАГ 1: КЛАССИФИКАЦИЯ АГЕНТОВ ────────────────────────
 
@@ -220,29 +291,12 @@ class SundayResetAnalyzer:
 
         axes_sum = " + ".join(f"s.{e}" for e in EMOTION_AXES)
         axes_avg = " + ".join(f"avg({e})" for e in EMOTION_AXES)
-        sunday_count = max(int(self.max_day / WEEK_LEN) - 1, 0)
 
         # Первое воскресенье — день 14, чтобы окно [-3, -1] не пересекалось
         # с днями 1–6, по которым строится классификация.
         sql = f"""
             WITH
-            sundays AS (
-                SELECT number * {WEEK_LEN} AS sunday_day
-                FROM numbers(2, {sunday_count})
-            ),
-            windows AS (
-                SELECT
-                    sunday_day,
-                    sunday_day + offset AS target_day,
-                    offset
-                FROM sundays
-                CROSS JOIN (
-                    SELECT number - 3 AS offset
-                    FROM numbers(10)  -- offset: -3..+6
-                ) offsets
-                WHERE offset != 0
-                  AND sunday_day + offset BETWEEN 1 AND {self.max_day}
-            ),
+            {self._sundays_cte()},
             cls AS (
                 SELECT
                     run_id,
@@ -404,27 +458,10 @@ class SundayResetAnalyzer:
 
         axes_sum = " + ".join(f"s.{e}" for e in EMOTION_AXES)
         axes_avg = " + ".join(f"avg({e})" for e in EMOTION_AXES)
-        sunday_count = max(int(self.max_day / WEEK_LEN) - 1, 0)
 
         cte = f"""
             WITH
-            sundays AS (
-                SELECT number * {WEEK_LEN} AS sunday_day
-                FROM numbers(2, {sunday_count})
-            ),
-            windows AS (
-                SELECT
-                    sunday_day,
-                    sunday_day + offset AS target_day,
-                    offset
-                FROM sundays
-                CROSS JOIN (
-                    SELECT number - 3 AS offset
-                    FROM numbers(10)
-                ) offsets
-                WHERE offset != 0
-                  AND sunday_day + offset BETWEEN 1 AND {self.max_day}
-            ),
+            {self._sundays_cte()},
             cls AS (
                 SELECT
                     run_id,

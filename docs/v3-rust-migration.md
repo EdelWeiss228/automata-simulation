@@ -192,6 +192,7 @@ run-dir/
   agent_states.csv
   agent_relations.csv
   agent_registry.csv
+  simulation_days.csv   # date, weekday, is_sunday, semester
 ```
 
 Порядок записи дня:
@@ -208,7 +209,9 @@ run-dir/
 откатывается к `checkpoint_days`, обрезает CSV по сохранённым offsets,
 удаляет из ClickHouse строки с `day_id >= checkpoint_days` и пересобирает
 `agent_registry` из восстановленной популяции.  Поэтому повторный запуск не
-даёт дублей и не требует ручной очистки.
+даёт дублей и не требует ручной очистки.  В режиме `--no-csv` возобновление
+не зависит от CSV-файлов: чекпоинт может помнить размеры заголовков, но
+ClickHouse-only прогон их не читает и не обрезает.
 
 `automata-cli run` запускает один сценарий, `automata-cli batch` — матрицу
 55–108 последовательно.  Batch пропускает завершённые каталоги, продолжает
@@ -230,6 +233,26 @@ ClickHouse читаются из `CLICKHOUSE_*`, пароль не печата�
 большого batch предусмотрен `--no-csv`: CSV-зеркало не пишется, а
 источником истины остаются ClickHouse и манифест; возобновление удаляет
 строки ClickHouse с дня последнего чекпоинта и пересобирает реестр.
+
+Календарь пишется целиком при открытии прогона и заново вставляется в
+`simulation_days` при каждом resume.  Он не входит в чекпоинт, потому что
+выводится из `start_year` и горизонта.  Это единственный правильный
+источник воскресений: после пропуска июля и августа `day_id % 7` уже не
+воскресенье.  В таблице 1213 строк на полный горизонт, 173 воскресенья.
+
+Аналитика не смешивает когорты: `clickhouse/initdb/02_cohort_views.sql`
+создаёт read-only views `automata_v2` (сценарии 1–54) и `automata_v3`
+(55–108) поверх тех же физических таблиц; семь legacy-прогонов `default`
+в когорты не входят.  `scripts/run_v3_analysis.py` выставляет
+`CLICKHOUSE_DATABASE=automata_v3` и последовательно запускает baseline,
+hypotheses, mega, sunday-reset, research-analyzer и advanced-research,
+записывая отчёты в `data/v3/analysis`, а графики — в `data/v3/plots`.
+v2-отчёты и `data/output` не перезаписываются.
+
+Telegram-бот `scripts/tg_batch_watcher.py` читает манифесты и ClickHouse
+обеих когорт, сам определяет активный Rust batch, показывает прогресс,
+ловит упавшие прогоны и ошибки анализаторов.  Команды принимают явную
+когорту: `/status v3`, `/logs v2`, `/progress v3`.
 
 ### 4.4. Веб-слой
 

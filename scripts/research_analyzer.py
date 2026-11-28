@@ -27,13 +27,15 @@ import seaborn as sns
 from matplotlib.backends.backend_pdf import PdfPages
 from scipy import stats
 
+import cohort
+
 warnings.filterwarnings("ignore")
 matplotlib.rcParams["font.family"] = "DejaVu Sans"
 
 # ─────────────────────────────── КОНФИГУРАЦИЯ ────────────────────────────────
 
-PLOTS_DIR = Path("data/plots")
-OUTPUT_DIR = Path("data/output")
+PLOTS_DIR = cohort.PLOTS_DIR
+OUTPUT_DIR = cohort.OUTPUT_DIR
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -88,15 +90,14 @@ HOMOGENEOUS_ARCHETYPE = {
 
 def scenario_nonlinearity(name: str):
     """True/False для гомогенного сценария, None для гетерогенного."""
-    arch = HOMOGENEOUS_ARCHETYPE.get(name.split("_")[0])
+    arch = HOMOGENEOUS_ARCHETYPE.get(cohort.run_key(name))
     if arch is None:
         return None
     return arch in LOG_ARCHETYPES
 
 
 def run_group(name: str) -> str:
-    prefix = name.split("_")[0]
-    return "homogeneous" if prefix in HOMOGENEOUS_RUNS else "heterogeneous"
+    return cohort.run_group(name)
 
 INIT_TYPES = ["EMPTY", "RANDOM", "MIXED"]
 
@@ -168,6 +169,7 @@ class ResearchAnalyzer:
         import clickhouse_connect
         return clickhouse_connect.get_client(
             host=self.host, port=self.port, username=self.username, password=self.password, secure=self.secure,
+            database=cohort.DATABASE,
             autogenerate_session_id=False, connect_timeout=600, send_receive_timeout=600
         )
 

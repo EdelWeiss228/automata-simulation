@@ -33,6 +33,8 @@ import pandas as pd
 import seaborn as sns
 from scipy import stats
 
+import cohort
+
 warnings.filterwarnings("ignore")
 matplotlib.rcParams["font.family"] = "DejaVu Sans"
 matplotlib.rcParams["axes.unicode_minus"] = False
@@ -41,8 +43,8 @@ matplotlib.rcParams["axes.unicode_minus"] = False
 #  КОНФИГУРАЦИЯ
 # ══════════════════════════════════════════════════════════════════
 
-PLOTS_DIR  = Path("data/plots")
-OUTPUT_DIR = Path("data/output")
+PLOTS_DIR  = cohort.PLOTS_DIR
+OUTPUT_DIR = cohort.OUTPUT_DIR
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -87,7 +89,7 @@ HOMOGENEOUS_ARCHETYPE = {
 
 def scenario_nonlinearity(name: str):
     """True/False для гомогенного сценария, None для гетерогенного."""
-    arch = HOMOGENEOUS_ARCHETYPE.get(name.split("_")[0])
+    arch = HOMOGENEOUS_ARCHETYPE.get(cohort.run_key(name))
     if arch is None:
         return None
     return arch in LOG_ARCHETYPES
@@ -160,6 +162,7 @@ class MegaResearch:
         print("🔌  Подключение к ClickHouse…", flush=True)
         self.db = clickhouse_connect.get_client(
             host=host, port=port, username=username, password=password, secure=secure,
+            database=cohort.DATABASE,
             autogenerate_session_id=False, connect_timeout=600, send_receive_timeout=600
         )
         self._parts: List[str] = []
@@ -231,17 +234,8 @@ class MegaResearch:
             for t in INIT_TYPES:
                 if ("_" + t) in upper: return t
             return "OTHER"
-        def _group(n):
-            # Run15/Run16 — недостающие гомогенные архетипы.
-            try:
-                prefix = n.split("_")[0].replace("RUN", "Run")
-                homogeneous = {f"Run{i:02d}" for i in range(1, 8)}
-                homogeneous.update({"Run15", "Run16"})
-                return "Гомогенные" if prefix in homogeneous else "Гетерогенные"
-            except Exception:
-                return "Неизвестно"
         df["init_type"]  = df["scenario_name"].apply(_init)
-        df["group"]      = df["run_name"].apply(_group)
+        df["group"]      = df["run_name"].apply(cohort.run_group_ru)
         df["nonlinear"]  = df["scenario_name"].apply(scenario_nonlinearity)
         return df
 
@@ -1907,12 +1901,10 @@ class MegaResearch:
         print("  MEGA RESEARCH — 18 блоков анализа")
         print("═"*62 + "\n")
 
-        import os
-        plots_dir = "data/plots"
         # Не удаляем каталог целиком: в нём лежат графики других
         # анализаторов (baseline, hypotheses, sunday, research, advanced).
         # savefig перезаписывает только свои файлы.
-        os.makedirs(plots_dir, exist_ok=True)
+        PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
         meta = self.meta()
         print(f"  Сценариев в базе: {len(meta)}\n")

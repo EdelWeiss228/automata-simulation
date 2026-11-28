@@ -52,13 +52,15 @@ from scipy import stats
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+import cohort
+
 warnings.filterwarnings("ignore")
 matplotlib.rcParams["font.family"] = "DejaVu Sans"
 matplotlib.rcParams["axes.unicode_minus"] = False
 
 ROOT = Path(__file__).resolve().parent.parent
-PLOTS_DIR = ROOT / "data" / "plots"
-OUTPUT_DIR = ROOT / "data" / "output"
+PLOTS_DIR = cohort.PLOTS_DIR
+OUTPUT_DIR = cohort.OUTPUT_DIR
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -142,7 +144,8 @@ class AdvancedResearch:
         print("🔌  Подключение к ClickHouse…", flush=True)
         self.db = clickhouse_connect.get_client(
             host=host, port=port, username=user, password=password,
-            secure=secure, autogenerate_session_id=False,
+            secure=secure, database=cohort.DATABASE,
+            autogenerate_session_id=False,
             connect_timeout=120, send_receive_timeout=read_timeout,
         )
         self._parts: List[str] = []
@@ -240,8 +243,9 @@ class AdvancedResearch:
     def _pick_hetero(self) -> List[str]:
         picked: List[str] = []
         for family in HETERO_FAMILIES:
+            number = int(family[3:])
             subset = self.runs_df[
-                self.runs_df["scenario_name"].str.startswith(family + "_")]
+                self.runs_df["run_name"].apply(cohort.base_run_number) == number]
             if subset.empty:
                 continue
             preferred = subset[subset["init_type"] == "MIXED"]

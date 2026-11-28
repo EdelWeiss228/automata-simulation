@@ -84,6 +84,11 @@ def main() -> int:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     started_at = datetime.now(timezone.utc).isoformat()
     results = []
+    env = os.environ.copy()
+    env["AUTOMATA_COHORT"] = "v2"
+    env["CLICKHOUSE_DATABASE"] = "automata_v2"
+    env["AUTOMATA_RUN_MIN"] = "1"
+    env["AUTOMATA_RUN_MAX"] = "54"
 
     with open(LOG_PATH, "a", encoding="utf-8") as log:
         log.write(
@@ -100,6 +105,7 @@ def main() -> int:
             returncode = subprocess.call(
                 [python_bin(), *cmd],
                 cwd=ROOT,
+                env=env,
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )

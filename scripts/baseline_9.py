@@ -39,6 +39,8 @@ import pandas as pd
 import seaborn as sns
 from scipy import stats
 
+import cohort
+
 warnings.filterwarnings("ignore")
 matplotlib.rcParams["font.family"] = "DejaVu Sans"
 matplotlib.rcParams["axes.unicode_minus"] = False
@@ -48,8 +50,8 @@ matplotlib.rcParams["axes.unicode_minus"] = False
 # ══════════════════════════════════════════════════════════════
 
 ROOT = Path(__file__).resolve().parent.parent
-PLOTS_DIR  = ROOT / "data" / "plots"
-OUTPUT_DIR = ROOT / "data" / "output"
+PLOTS_DIR  = cohort.PLOTS_DIR
+OUTPUT_DIR = cohort.OUTPUT_DIR
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -128,7 +130,8 @@ class Baseline9:
         print("🔌  Подключение к ClickHouse…", flush=True)
         self.db = clickhouse_connect.get_client(
             host=host, port=port, username=user, password=password,
-            secure=secure, autogenerate_session_id=False,
+            secure=secure, database=cohort.DATABASE,
+            autogenerate_session_id=False,
             connect_timeout=120, send_receive_timeout=read_timeout,
         )
         self._parts: List[str] = []
@@ -169,16 +172,8 @@ class Baseline9:
             for t in INIT_TYPES:
                 if ("_" + t) in upper: return t
             return "OTHER"
-        def _group(n):
-            try:
-                prefix = n.split("_")[0].replace("RUN", "Run")
-                homogeneous = {f"Run{i:02d}" for i in range(1, 8)}
-                homogeneous.update({"Run15", "Run16"})
-                return "Гомогенные" if prefix in homogeneous else "Гетерогенные"
-            except Exception:
-                return "Неизвестно"
         df["init_type"] = df["scenario_name"].apply(_init)
-        df["group"]     = df["run_name"].apply(_group)
+        df["group"]     = df["run_name"].apply(cohort.run_group_ru)
         return df
 
     def _pick_sample(self, per_family=1):
