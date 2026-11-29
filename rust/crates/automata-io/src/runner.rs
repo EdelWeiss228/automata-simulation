@@ -762,6 +762,16 @@ impl Session {
         );
         client.execute(&delete)?;
 
+        // `finalize` already stores the total wall time (including this
+        // attempt) in the manifest.  Only a failed run, which never reached
+        // `finalize`, still needs the current attempt added.
+        let completed = status == RunStatus::Completed;
+        let elapsed = self.started.elapsed().as_secs_f64();
+        let wall_seconds = self.manifest.f64_field("wall_seconds").unwrap_or(0.0)
+            + if completed { 0.0 } else { elapsed };
+        let init_seconds = self.manifest.f64_field("init_seconds").unwrap_or(0.0)
+            + if completed { 0.0 } else { self.init_seconds };
+
         let mut row = CsvRow::new();
         row.field(&run_id.to_string())
             .field(&self.options.scenario.scenario_name())
@@ -772,14 +782,11 @@ impl Session {
                 u128::from(self.manifest.u64_field("started_unix")?) * 1_000,
             ))
             .field(&format_utc_millis(now_unix_millis()))
-            .display(
-                self.manifest.f64_field("wall_seconds").unwrap_or(0.0)
-                    + self.started.elapsed().as_secs_f64(),
-            )
+            .display(wall_seconds)
             .display(0.0)
             .display(0.0)
             .display(0u64)
-            .display(self.manifest.f64_field("init_seconds").unwrap_or(0.0) + self.init_seconds)
+            .display(init_seconds)
             .display(self.manifest.f64_field("simulation_seconds").unwrap_or(0.0))
             .display(self.manifest.f64_field("finalize_seconds").unwrap_or(0.0))
             .display(self.university.len() as u32)
