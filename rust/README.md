@@ -119,10 +119,12 @@ python scripts/run_v3_analysis.py
 ```
 
 `--clickhouse` reads `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`,
-`CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and
-`CLICKHOUSE_TIMEOUT_MS`; the password is never printed.  Without a reachable
-server the runner keeps writing CSV and warns, unless
-`--clickhouse-required` is set.  Use `--no-interactions`, `--no-states` or
+`CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
+`CLICKHOUSE_TIMEOUT_MS` and `CLICKHOUSE_MUTATION_TIMEOUT_MS`; the password is
+never printed.  Mutations get their own timeout (300 s by default) because
+`ALTER TABLE ... DELETE` scans the whole relation table, which holds billions
+of rows.  Without a reachable server the runner keeps writing CSV and warns,
+unless `--clickhouse-required` is set.  Use `--no-interactions`, `--no-states` or
 `--no-relations` for a state-only verification run, and `--no-csv` for a
 ClickHouse-only batch where the CSV mirror would not fit on disk.
 
