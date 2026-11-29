@@ -43,7 +43,8 @@ analytics and Telegram.
   `SELECT ... FORMAT TSV`, idempotent `ALTER TABLE ... DELETE`);
 - a resumable single-scenario runner: snapshot every N days, rollback to the
   last checkpoint, registry rebuild after a resume, `CLEANUP` states/relations
-  and per-slot interactions;
+  and per-slot interactions with both participants' post-contact emotional
+  vectors (`from_*` and `to_*` columns in `interactions`);
 - a `simulation_days` calendar table and CSV: real dates, weekdays and
   `is_sunday`, rebuilt on every open so the summer gap never breaks the
   weekday mapping;
@@ -101,12 +102,13 @@ cargo run --release -p automata-cli -- run \
   --days 1213 --threads 8 --checkpoint-every 30 --clickhouse
 ```
 
-Run the whole 54-run matrix sequentially (completed runs are skipped on
-restart):
+Run the whole 54-run matrix (completed runs are skipped on restart; `--jobs`
+controls how many scenarios run concurrently, each with its own `--threads`
+workers):
 
 ```sh
 cargo run --release -p automata-cli -- batch \
-  --output-dir data/v3 --days 1213 --threads 8 \
+  --output-dir data/v3 --days 1213 --jobs 6 --threads 2 \
   --checkpoint-every 30 --clickhouse
 ```
 
@@ -117,6 +119,11 @@ After the batch, run the v3 analytics against the `automata_v3` cohort views
 ```sh
 python scripts/run_v3_analysis.py
 ```
+
+The pipeline includes `contact_emotions_analysis.py`, which reads the
+per-contact `from_*`/`to_*` vectors and writes
+`data/v3/analysis/contact_emotions_report.md` plus plots 19–22.  It runs after
+the six historical steps and does not modify v2 reports.
 
 `--clickhouse` reads `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`,
 `CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,

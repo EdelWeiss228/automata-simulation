@@ -143,7 +143,7 @@ impl Emotion {
 
 /// Fixed-size emotional vector.  Kept as a value type so that snapshots are
 /// cheap and cannot be accidentally mutated by a parallel phase.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct EmotionVector([Emotion; NUM_AXES]);
 
 impl EmotionVector {

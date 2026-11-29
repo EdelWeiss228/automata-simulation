@@ -7,7 +7,7 @@
 //! group then makes one contact.  This module keeps that topology; only the
 //! representation changed from names to dense indices.
 
-use automata_core::{AgentId, Context, DeterministicRng, Outcome, World};
+use automata_core::{AgentId, Context, DeterministicRng, EmotionVector, Outcome, World};
 
 use crate::campus::GymSection;
 use crate::seating::{SeatMap, neighbors};
@@ -19,6 +19,10 @@ pub struct UniversityInteraction {
     pub from: AgentId,
     pub to: AgentId,
     pub outcome: Outcome,
+    /// Emotional state of `from` immediately after this contact's reaction.
+    pub from_emotions: EmotionVector,
+    /// Emotional state of `to` immediately after this contact's reaction.
+    pub to_emotions: EmotionVector,
 }
 
 const STOP: usize = usize::MAX;
@@ -122,6 +126,8 @@ pub fn interact_in_room(
                     from: AgentId::new(from as u32),
                     to: AgentId::new(to as u32),
                     outcome,
+                    from_emotions: world.agents[from].emotions,
+                    to_emotions: world.agents[to].emotions,
                 });
             }
         }
@@ -209,6 +215,40 @@ mod tests {
         // A group is always allowed to stop immediately, so one seed is not
         // enough; over fifty seeds the neighbourhood must produce contacts.
         assert!(total > 0);
+    }
+
+    #[test]
+    fn interaction_records_post_contact_emotions() {
+        let mut world = world(2);
+        world.agents[0].emotions = EmotionVector::from_values([10, -20, 5, 0, 15, -5, 20]);
+        world.agents[1].emotions = EmotionVector::from_values([-10, 20, -5, 0, -15, 5, -20]);
+
+        let mut seats = vec![None; 12];
+        seats[0] = Some(0);
+        seats[1] = Some(1);
+        let map = SeatMap {
+            room: "TEST".to_string(),
+            cols: 6,
+            seats,
+        };
+
+        for seed in 0..100 {
+            let mut rng = DeterministicRng::new(seed);
+            let interactions = interact_in_room(&mut world, &mut rng, &map, &[], 1, Context::Study);
+            if interactions.is_empty() {
+                continue;
+            }
+            assert_eq!(interactions.len(), 1);
+            let event = interactions[0];
+            assert_eq!(
+                event.from_emotions,
+                world.agents[event.from.index()].emotions
+            );
+            assert_eq!(event.to_emotions, world.agents[event.to.index()].emotions);
+            return;
+        }
+
+        panic!("two adjacent agents never produced a contact");
     }
 
     #[test]

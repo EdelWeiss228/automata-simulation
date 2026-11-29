@@ -49,7 +49,28 @@ pub const DAYS_FILE: &str = "simulation_days.csv";
 
 const CLEANUP_SLOT_ID: u32 = automata_university::DAY_SLOTS.len() as u32;
 
-const INTERACTION_COLUMNS: [&str; 6] = ["run_id", "day_id", "slot_id", "from_id", "to_id", "type"];
+const INTERACTION_COLUMNS: [&str; 20] = [
+    "run_id",
+    "day_id",
+    "slot_id",
+    "from_id",
+    "to_id",
+    "type",
+    "from_sadness_joy",
+    "from_fear_calm",
+    "from_anger_humility",
+    "from_disgust_acceptance",
+    "from_habit_surprise",
+    "from_shame_confidence",
+    "from_alienation_openness",
+    "to_sadness_joy",
+    "to_fear_calm",
+    "to_anger_humility",
+    "to_disgust_acceptance",
+    "to_habit_surprise",
+    "to_shame_confidence",
+    "to_alienation_openness",
+];
 const STATE_COLUMNS_FULL: [&str; 11] = [
     "run_id",
     "day_id",
@@ -502,6 +523,12 @@ impl Session {
                         .display(event.from.index())
                         .display(event.to.index())
                         .display(event.outcome.as_i8());
+                    for axis in EmotionAxis::ALL {
+                        row.display(event.from_emotions.get(axis).get());
+                    }
+                    for axis in EmotionAxis::ALL {
+                        row.display(event.to_emotions.get(axis).get());
+                    }
                     interaction_buffer.push_str(row.finish());
                 }
             }

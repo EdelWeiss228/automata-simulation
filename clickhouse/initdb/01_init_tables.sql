@@ -38,7 +38,24 @@ CREATE TABLE IF NOT EXISTS interactions (
     from_id UInt32,
     to_id UInt32,
     
-    type Int8 Codec(ZSTD(1))               -- -1 (Fail), 0 (Refusal), 1 (Success)
+    type Int8 Codec(ZSTD(1)),              -- -1 (Fail), 0 (Refusal), 1 (Success)
+
+    -- Emotional state immediately after this contact's reaction.
+    from_sadness_joy Int8 Codec(ZSTD(1)),
+    from_fear_calm Int8 Codec(ZSTD(1)),
+    from_anger_humility Int8 Codec(ZSTD(1)),
+    from_disgust_acceptance Int8 Codec(ZSTD(1)),
+    from_habit_surprise Int8 Codec(ZSTD(1)),
+    from_shame_confidence Int8 Codec(ZSTD(1)),
+    from_alienation_openness Int8 Codec(ZSTD(1)),
+
+    to_sadness_joy Int8 Codec(ZSTD(1)),
+    to_fear_calm Int8 Codec(ZSTD(1)),
+    to_anger_humility Int8 Codec(ZSTD(1)),
+    to_disgust_acceptance Int8 Codec(ZSTD(1)),
+    to_habit_surprise Int8 Codec(ZSTD(1)),
+    to_shame_confidence Int8 Codec(ZSTD(1)),
+    to_alienation_openness Int8 Codec(ZSTD(1))
 ) ENGINE = MergeTree()
 ORDER BY (run_id, day_id, slot_id, from_id);
 

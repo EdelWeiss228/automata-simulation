@@ -34,6 +34,7 @@ struct Options {
     days_set: bool,
     seed: u64,
     threads: usize,
+    jobs: usize,
     init: InitMode,
     archetype: Option<ArchetypeKind>,
     context: Context,
@@ -64,6 +65,7 @@ impl Default for Options {
             days_set: false,
             seed: 42,
             threads: 1,
+            jobs: 1,
             init: InitMode::Empty,
             archetype: None,
             context: Context::Study,
@@ -366,6 +368,7 @@ fn run_batch(options: &Options) -> Result<(), String> {
     batch.days = options.days;
     batch.start_year = options.start_year;
     batch.parallelism = options.threads;
+    batch.jobs = options.jobs;
     batch.master_chance = options.master_chance;
     batch.checkpoint_every = options.checkpoint_every;
     batch.fail_fast = options.fail_fast;
@@ -459,6 +462,9 @@ fn parse_args() -> Result<Options, String> {
             }
             "--threads" => {
                 options.threads = parse_usize(args.next(), "--threads")?.max(1);
+            }
+            "--jobs" => {
+                options.jobs = parse_usize(args.next(), "--jobs")?.max(1);
             }
             "--init" => {
                 options.init = parse_init(args.next())?;
@@ -584,6 +590,9 @@ fn parse_args() -> Result<Options, String> {
         Command::Core => {}
     }
 
+    if options.command != Command::Batch && options.jobs != 1 {
+        return Err("--jobs is only valid in batch mode".to_string());
+    }
     if options.command != Command::University
         && (options.snapshot_in.is_some() || options.snapshot_out.is_some())
     {
@@ -724,7 +733,8 @@ fn print_usage() {
          Common options:\n\
            --days <n>            simulated days (core default 30; run/batch default 1213)\n\
            --seed <n>            RNG seed (default 42)\n\
-           --threads <n>         worker threads for independent phases (default 1)\n\
+           --threads <n>         worker threads inside one scenario (default 1)\n\
+           --jobs <n>            scenarios simulated concurrently in batch (default 1)\n\
            --year <yyyy>         university start year (default 2024)\n\
            --master-chance <p>   share of bachelors continuing to a master (default 0.3)\n\
            --format <name>       keyvalue | csv (default keyvalue)\n\

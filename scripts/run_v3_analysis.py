@@ -40,6 +40,7 @@ STEPS = [
     ("sunday_reset", ["scripts/sunday_reset_analysis.py"]),
     ("research_analyzer", ["scripts/research_analyzer.py"]),
     ("advanced_research", ["scripts/advanced_research.py"]),
+    ("contact_emotions", ["scripts/contact_emotions_analysis.py"]),
 ]
 
 

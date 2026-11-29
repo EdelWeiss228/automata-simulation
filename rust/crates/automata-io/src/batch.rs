@@ -9,6 +9,8 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 use std::time::Instant;
 
 use crate::clickhouse::ClickHouseConfig;
@@ -28,6 +30,9 @@ pub struct BatchOptions {
     pub days: u32,
     pub start_year: i32,
     pub parallelism: usize,
+    /// Number of scenarios simulated concurrently.  Each scenario still uses
+    /// its own `parallelism` worker threads for independent phases.
+    pub jobs: usize,
     pub master_chance: f32,
     pub checkpoint_every: u32,
     pub clickhouse: Option<ClickHouseConfig>,
@@ -50,6 +55,7 @@ impl BatchOptions {
             days: crate::manifest::DEFAULT_DAYS_TOTAL,
             start_year: 2024,
             parallelism: 1,
+            jobs: 1,
             master_chance: 0.3,
             checkpoint_every: 30,
             clickhouse: None,
@@ -141,74 +147,68 @@ impl From<io::Error> for BatchError {
     }
 }
 
+/// Result of one scenario slot in the batch.
+enum ScenarioResult {
+    Skipped(u16),
+    Completed(RunOutcome),
+    Failed(u16, RunError),
+}
+
 pub fn run_batch(options: &BatchOptions) -> Result<BatchOutcome, BatchError> {
     let started = Instant::now();
     fs::create_dir_all(&options.output_root)?;
 
     let scenarios = selected_scenarios(options)?;
+    let jobs = options.jobs.max(1).min(scenarios.len());
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+
+    let mut results = if jobs == 1 {
+        run_worker(options, &scenarios, &next, &stop)
+    } else {
+        thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(jobs);
+            for _ in 0..jobs {
+                handles.push(scope.spawn(|| run_worker(options, &scenarios, &next, &stop)));
+            }
+
+            let mut merged = Vec::new();
+            for handle in handles {
+                match handle.join() {
+                    Ok(mut part) => merged.append(&mut part),
+                    Err(_) => {
+                        return Err(BatchError::Invalid("a batch worker panicked".to_string()));
+                    }
+                }
+            }
+            Ok(merged)
+        })?
+    };
+    results.sort_by_key(|(position, _)| *position);
+
     let mut outcomes = Vec::new();
     let mut skipped = Vec::new();
     let mut failed = Vec::new();
+    let mut first_error = None;
 
-    for (position, scenario) in scenarios.iter().enumerate() {
-        let directory = options.output_root.join(scenario.scenario_name());
-        if let Some(status) = existing_status(&directory)?
-            && status == RunStatus::Completed
-        {
-            if options.verbose {
-                println!(
-                    "[{}/{}] {} already completed; skipping",
-                    position + 1,
-                    scenarios.len(),
-                    scenario.scenario_name()
-                );
-            }
-            skipped.push(scenario.number());
-            continue;
-        }
-
-        if options.verbose {
-            println!(
-                "[{}/{}] {} ({}, seed {})",
-                position + 1,
-                scenarios.len(),
-                scenario.scenario_name(),
-                scenario.mode().key(),
-                scenario.seed()
-            );
-        }
-
-        let mut run_options = RunOptions::new(scenario.clone(), &directory);
-        run_options.days = options.days;
-        run_options.start_year = options.start_year;
-        run_options.parallelism = options.parallelism;
-        run_options.master_chance = options.master_chance;
-        run_options.checkpoint_every = options.checkpoint_every;
-        run_options.clickhouse = options.clickhouse.clone();
-        run_options.clickhouse_required = options.clickhouse_required;
-        run_options.verbose = options.verbose;
-        run_options.log_interactions = options.log_interactions;
-        run_options.log_states = options.log_states;
-        run_options.log_relations = options.log_relations;
-        run_options.csv_enabled = options.csv_enabled;
-
-        match runner::run(&run_options) {
-            Ok(outcome) => outcomes.push(outcome),
-            Err(error) => {
+    for (_, result) in results {
+        match result {
+            ScenarioResult::Skipped(number) => skipped.push(number),
+            ScenarioResult::Completed(outcome) => outcomes.push(outcome),
+            ScenarioResult::Failed(number, error) => {
                 let message = error.to_string();
-                if options.fail_fast {
-                    return Err(BatchError::Run {
-                        number: scenario.number(),
-                        source: error,
-                    });
+                if first_error.is_none() {
+                    first_error = Some((number, error));
                 }
-                eprintln!(
-                    "warning: {} failed and the batch continues: {message}",
-                    scenario.scenario_name()
-                );
-                failed.push((scenario.number(), message));
+                failed.push((number, message));
             }
         }
+    }
+
+    if options.fail_fast
+        && let Some((number, source)) = first_error
+    {
+        return Err(BatchError::Run { number, source });
     }
 
     let wall_seconds = started.elapsed().as_secs_f64();
@@ -220,6 +220,99 @@ pub fn run_batch(options: &BatchOptions) -> Result<BatchOutcome, BatchError> {
     };
     write_summary(options, &outcome)?;
     Ok(outcome)
+}
+
+fn run_worker(
+    options: &BatchOptions,
+    scenarios: &[Scenario],
+    next: &AtomicUsize,
+    stop: &AtomicBool,
+) -> Vec<(usize, ScenarioResult)> {
+    let mut results = Vec::new();
+
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let position = next.fetch_add(1, Ordering::Relaxed);
+        if position >= scenarios.len() {
+            break;
+        }
+        let scenario = &scenarios[position];
+        let directory = options.output_root.join(scenario.scenario_name());
+
+        let result = match existing_status(&directory) {
+            Ok(Some(RunStatus::Completed)) => {
+                if options.verbose {
+                    println!(
+                        "[{}/{}] {} already completed; skipping",
+                        position + 1,
+                        scenarios.len(),
+                        scenario.scenario_name()
+                    );
+                }
+                ScenarioResult::Skipped(scenario.number())
+            }
+            Ok(_) => {
+                if options.verbose {
+                    println!(
+                        "[{}/{}] {} ({}, seed {})",
+                        position + 1,
+                        scenarios.len(),
+                        scenario.scenario_name(),
+                        scenario.mode().key(),
+                        scenario.seed()
+                    );
+                }
+                let run_options = run_options_for(options, scenario, &directory);
+                match runner::run(&run_options) {
+                    Ok(outcome) => ScenarioResult::Completed(outcome),
+                    Err(error) => {
+                        if options.fail_fast {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        eprintln!(
+                            "warning: {} failed and the batch continues: {error}",
+                            scenario.scenario_name()
+                        );
+                        ScenarioResult::Failed(scenario.number(), error)
+                    }
+                }
+            }
+            Err(error) => {
+                if options.fail_fast {
+                    stop.store(true, Ordering::SeqCst);
+                }
+                let error = RunError::InvalidState(error.to_string());
+                eprintln!(
+                    "warning: {} failed and the batch continues: {error}",
+                    scenario.scenario_name()
+                );
+                ScenarioResult::Failed(scenario.number(), error)
+            }
+        };
+
+        results.push((position, result));
+    }
+
+    results
+}
+
+fn run_options_for(options: &BatchOptions, scenario: &Scenario, directory: &Path) -> RunOptions {
+    let mut run_options = RunOptions::new(scenario.clone(), directory);
+    run_options.days = options.days;
+    run_options.start_year = options.start_year;
+    run_options.parallelism = options.parallelism;
+    run_options.master_chance = options.master_chance;
+    run_options.checkpoint_every = options.checkpoint_every;
+    run_options.clickhouse = options.clickhouse.clone();
+    run_options.clickhouse_required = options.clickhouse_required;
+    run_options.verbose = options.verbose;
+    run_options.log_interactions = options.log_interactions;
+    run_options.log_states = options.log_states;
+    run_options.log_relations = options.log_relations;
+    run_options.csv_enabled = options.csv_enabled;
+    run_options
 }
 
 fn selected_scenarios(options: &BatchOptions) -> Result<Vec<Scenario>, BatchError> {
@@ -262,6 +355,7 @@ fn write_summary(options: &BatchOptions, outcome: &BatchOutcome) -> Result<(), B
     text.push_str(&format!("days={}\n", options.days));
     text.push_str(&format!("start_year={}\n", options.start_year));
     text.push_str(&format!("parallelism={}\n", options.parallelism));
+    text.push_str(&format!("jobs={}\n", options.jobs));
     text.push_str(&format!("checkpoint_every={}\n", options.checkpoint_every));
     let finished_millis = now_unix_millis();
     text.push_str(&format!("finished_unix={}\n", now_unix()));
@@ -371,6 +465,25 @@ mod tests {
         options.run_numbers = Some(vec![54]);
         let error = run_batch(&options).expect_err("54 is frozen v2");
         assert!(error.to_string().contains("outside 55–108"));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn batch_runs_scenarios_concurrently() {
+        let directory = temporary_directory("parallel");
+        let mut options = short_batch(&directory);
+        options.jobs = 2;
+        let outcome = run_batch(&options).expect("parallel batch");
+        assert_eq!(outcome.completed_this_run(), 2);
+        assert_eq!(outcome.completed_total(), 2);
+        assert!(outcome.failed.is_empty());
+        assert!(outcome.skipped.is_empty());
+
+        let summary = fs::read_to_string(directory.join(BATCH_SUMMARY_FILE)).expect("summary");
+        assert!(summary.contains("jobs=2"));
+        assert!(summary.contains("run.55.status=completed"));
+        assert!(summary.contains("run.58.status=completed"));
+
         fs::remove_dir_all(&directory).unwrap();
     }
 }
