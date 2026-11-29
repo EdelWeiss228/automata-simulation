@@ -820,6 +820,7 @@ fn open_inner(
     manifest_path: &Path,
     existed: bool,
 ) -> Result<SessionParts, RunError> {
+    let previous_status = manifest.status()?;
     manifest.set_status(RunStatus::Running);
     manifest.set("error", "");
     manifest.touch();
@@ -902,7 +903,15 @@ fn open_inner(
         // A previous attempt may have written rows without committing the
         // manifest (or without a simulation_runs row).  Clearing the tail and
         // the registry makes the fresh and resumed paths idempotent.
-        client.delete_days(run_id, resume_days)?;
+        //
+        // `ALTER TABLE ... DELETE` scans the whole table, and
+        // `agent_relations` holds billions of rows.  A fresh run has nothing
+        // to delete, and a completed run has no uncommitted tail, so only a
+        // failed/running run with actual rows needs the mutation.
+        let has_data = client.has_run_data(run_id)?;
+        if has_data && previous_status != RunStatus::Completed {
+            client.delete_days(run_id, resume_days)?;
+        }
         client.delete_registry(run_id)?;
         // The calendar is derived from `start_year` and the requested horizon,
         // so it is rebuilt instead of checkpointed.  This keeps `day_id`

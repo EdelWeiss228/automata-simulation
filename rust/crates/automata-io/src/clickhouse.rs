@@ -20,6 +20,10 @@ pub struct ClickHouseConfig {
     pub user: String,
     pub password: String,
     pub timeout: Duration,
+    /// `ALTER TABLE ... DELETE` scans every part of the table, so it needs a
+    /// much larger budget than an ordinary query.  The relation table alone
+    /// holds billions of rows.
+    pub mutation_timeout: Duration,
 }
 
 impl ClickHouseConfig {
@@ -31,6 +35,7 @@ impl ClickHouseConfig {
             user: "default".to_string(),
             password: String::new(),
             timeout: Duration::from_secs(30),
+            mutation_timeout: Duration::from_secs(300),
         }
     }
 
@@ -59,6 +64,11 @@ impl ClickHouseConfig {
         {
             config.timeout = Duration::from_millis(millis);
         }
+        if let Ok(value) = std::env::var("CLICKHOUSE_MUTATION_TIMEOUT_MS")
+            && let Ok(millis) = value.parse()
+        {
+            config.mutation_timeout = Duration::from_millis(millis);
+        }
         config
     }
 }
@@ -73,6 +83,7 @@ impl fmt::Debug for ClickHouseConfig {
             .field("user", &self.user)
             .field("password", &"<redacted>")
             .field("timeout", &self.timeout)
+            .field("mutation_timeout", &self.mutation_timeout)
             .finish()
     }
 }
@@ -129,6 +140,10 @@ impl ClickHouseClient {
         self.request(query)
     }
 
+    fn execute_mutation(&self, query: &str) -> Result<String, ClickHouseError> {
+        self.request_with_timeout(query, self.config.mutation_timeout)
+    }
+
     pub fn ping(&self) -> Result<(), ClickHouseError> {
         self.execute("SELECT 1 FORMAT TSV").map(|_| ())
     }
@@ -175,6 +190,22 @@ impl ClickHouseClient {
         Ok(response.trim().parse::<u64>().unwrap_or(0) > 0)
     }
 
+    /// Returns true when the run already has interaction, state or relation
+    /// rows.  A fresh run has none, so the runner can skip the expensive
+    /// `ALTER TABLE ... DELETE` that would otherwise scan billions of rows.
+    pub fn has_run_data(&self, run_id: Uuid) -> Result<bool, ClickHouseError> {
+        for table in ["interactions", "agent_states", "agent_relations"] {
+            let query = format!(
+                "SELECT 1 FROM {}.{} WHERE run_id = '{}' LIMIT 1 FORMAT TSV",
+                self.config.database, table, run_id
+            );
+            if !self.execute(&query)?.trim().is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Removes a partially written tail so that a resumed day can be replayed
     /// without duplicate rows.
     pub fn delete_days(&self, run_id: Uuid, from_day: u32) -> Result<(), ClickHouseError> {
@@ -183,7 +214,7 @@ impl ClickHouseClient {
                 "ALTER TABLE {}.{} DELETE WHERE run_id = '{}' AND day_id >= {} SETTINGS mutations_sync = 1",
                 self.config.database, table, run_id, from_day
             );
-            self.execute(&query)?;
+            self.execute_mutation(&query)?;
         }
         Ok(())
     }
@@ -202,17 +233,25 @@ impl ClickHouseClient {
             "ALTER TABLE {}.{} DELETE WHERE run_id = '{}' SETTINGS mutations_sync = 1",
             self.config.database, table, run_id
         );
-        self.execute(&query).map(|_| ())
+        self.execute_mutation(&query).map(|_| ())
     }
 
     fn request(&self, body: &str) -> Result<String, ClickHouseError> {
+        self.request_with_timeout(body, self.config.timeout)
+    }
+
+    fn request_with_timeout(
+        &self,
+        body: &str,
+        timeout: Duration,
+    ) -> Result<String, ClickHouseError> {
         let mut addresses = (self.config.host.as_str(), self.config.port).to_socket_addrs()?;
         let address = addresses.next().ok_or_else(|| {
             ClickHouseError::Protocol("host resolved to no addresses".to_string())
         })?;
-        let mut stream = TcpStream::connect_timeout(&address, self.config.timeout)?;
-        stream.set_read_timeout(Some(self.config.timeout))?;
-        stream.set_write_timeout(Some(self.config.timeout))?;
+        let mut stream = TcpStream::connect_timeout(&address, timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
 
         let mut request = format!(
             "POST / HTTP/1.1\r\nHost: {}:{}\r\nContent-Length: {}\r\nConnection: close\r\n",
