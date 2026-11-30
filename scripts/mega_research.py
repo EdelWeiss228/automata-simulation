@@ -16,6 +16,7 @@ mega_research.py
 from __future__ import annotations
 
 import os
+import re
 import sys
 import textwrap
 import traceback
@@ -1887,7 +1888,7 @@ class MegaResearch:
     #  ОТЧЁТ И ЗАПУСК
     # ══════════════════════════════════════════════════════════════
 
-    def _save_report(self) -> None:
+    def _save_report(self, only: Optional[List[str]] = None) -> None:
         header = textwrap.dedent(f"""
             # Мега-отчёт: Многоагентная симуляция социально-эмоциональных отношений
 
@@ -1900,12 +1901,41 @@ class MegaResearch:
             ---
         """).strip()
         path = OUTPUT_DIR / "report.md"
-        path.write_text(header + "\n" + "\n".join(self._parts), encoding="utf-8")
+        if only:
+            # Selective rerun: replace just the regenerated sections instead
+            # of dropping the other 17 blocks from the report.
+            if not path.exists():
+                raise FileNotFoundError(
+                    f"{path} does not exist; run the full report first"
+                )
+            text = path.read_text(encoding="utf-8")
+            for num, section in zip(only, self._parts):
+                pattern = re.compile(
+                    rf"^## (?:(?:{int(num)})\.|Блок {num} — ошибка выполнения)"
+                    rf".*?(?=^## |\Z)",
+                    re.MULTILINE | re.DOTALL,
+                )
+                text = pattern.sub("", text)
+                next_num = int(num) + 1
+                marker = re.search(
+                    rf"^## (?:{next_num}\.|Блок {next_num:02d} — ошибка выполнения)",
+                    text,
+                    re.MULTILINE,
+                )
+                block_text = section.strip() + "\n\n"
+                if marker:
+                    text = text[:marker.start()] + block_text + text[marker.start():]
+                else:
+                    text = text.rstrip() + "\n\n" + block_text
+            path.write_text(text, encoding="utf-8")
+        else:
+            path.write_text(header + "\n" + "\n".join(self._parts), encoding="utf-8")
         print(f"\n📝  Отчёт сохранён → {path}")
 
-    def run_all(self) -> None:
+    def run_all(self, only: Optional[List[str]] = None) -> None:
+        label = "18 блоков анализа" if not only else "блоки " + ", ".join(only)
         print("\n" + "═"*62)
-        print("  MEGA RESEARCH — 18 блоков анализа")
+        print(f"  MEGA RESEARCH — {label}")
         print("═"*62 + "\n")
 
         # Не удаляем каталог целиком: в нём лежат графики других
@@ -1937,7 +1967,11 @@ class MegaResearch:
             ("18", lambda: self.b18_first_semester(meta)),
         ]
 
-        for num, fn in analyses:
+        selected = [
+            (num, fn) for num, fn in analyses
+            if not only or num in set(only)
+        ]
+        for num, fn in selected:
             try:
                 section = fn()
                 self._parts.append(section)
@@ -1947,7 +1981,7 @@ class MegaResearch:
                 print(f"[Progress]     ⚠️  Блок {num} — ошибка:\n{err}", flush=True)
                 self._parts.append(f"\n\n## Блок {num} — ошибка выполнения\n\n```\n{err}\n```\n")
 
-        self._save_report()
+        self._save_report(only)
         print(f"\n✅  Все блоки завершены.")
         print(f"    Графики: {PLOTS_DIR.resolve()}")
         print(f"    Отчёт:   {(OUTPUT_DIR/'report.md').resolve()}")
@@ -1959,4 +1993,14 @@ class MegaResearch:
 # ══════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
-    MegaResearch().run_all()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--only",
+        action="append",
+        default=None,
+        help="Block number to rerun (repeatable); other report sections are kept",
+    )
+    args = parser.parse_args()
+    MegaResearch().run_all(only=args.only)
