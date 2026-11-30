@@ -22,6 +22,7 @@ classification keeps working.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 V3_FIRST_RUN = 55
@@ -76,6 +77,25 @@ def base_run_number(value: str) -> int:
     if V3_FIRST_RUN <= number <= V3_LAST_RUN:
         return (number - V3_FIRST_RUN) // 3 + 1
     return number
+
+
+def normalize_run_name(value: str) -> str:
+    """Map a scenario-specific v3 ``run_name`` to its base series name.
+
+    v2 stored one ``run_name`` per series (``Run01_Erudition``) for all three
+    initializations, so analyzers group by it to compare EMPTY/MIXED/RANDOM.
+    The Rust runner names each v3 scenario separately
+    (``Run55_Erudition``/``Run56_Erudition``/``Run57_Erudition``), which would
+    make every group a singleton.  Map the numeric prefix back to the base
+    Run01--Run18 series while keeping the archetype suffix.
+    """
+    match = re.match(r"^Run(\d+)(_.*)$", value)
+    if not match:
+        return value
+    number = int(match.group(1))
+    if not (V3_FIRST_RUN <= number <= V3_LAST_RUN):
+        return value
+    return f"Run{base_run_number(value):02d}{match.group(2)}"
 
 
 def run_key(value: str) -> str:

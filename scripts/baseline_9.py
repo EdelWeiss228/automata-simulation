@@ -172,6 +172,7 @@ class Baseline9:
             for t in INIT_TYPES:
                 if ("_" + t) in upper: return t
             return "OTHER"
+        df["run_name"]  = df["run_name"].apply(cohort.normalize_run_name)
         df["init_type"] = df["scenario_name"].apply(_init)
         df["group"]     = df["run_name"].apply(cohort.run_group_ru)
         return df

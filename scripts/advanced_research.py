@@ -225,6 +225,7 @@ class AdvancedResearch:
                     return init_type
             return "OTHER"
 
+        df["run_name"]  = df["run_name"].apply(cohort.normalize_run_name)
         df["init_type"] = df["scenario_name"].apply(_init)
         return df
 

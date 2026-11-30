@@ -213,6 +213,7 @@ class ResearchAnalyzer:
             # run_name вида RunXX_...
             return run_group(name)
 
+        df["run_name"] = df["run_name"].apply(cohort.normalize_run_name)
         df["init_type"] = df["scenario_name"].apply(_init_type)
         df["group"] = df["run_name"].apply(_group)
         df["nonlinear"] = df["scenario_name"].apply(scenario_nonlinearity)
