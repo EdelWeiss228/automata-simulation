@@ -874,23 +874,30 @@ class MegaResearch:
         runs = self.meta()["run_id"].tolist()
         df_list = []
         for rid in runs:
+            # Push the pair list into a tuple set.  The old CTE + hash join
+            # made ClickHouse materialize a >13 GiB right side and abort with
+            # MEMORY_LIMIT_EXCEEDED on the full v3 relation table.
             sub_df = self.q(f"""
-                WITH bp AS (
-                    SELECT greatest(from_id,to_id) AS a, least(from_id,to_id) AS b,
-                           max(day_id) AS last_day
-                    FROM interactions
-                    WHERE run_id = '{rid}'
-                    GROUP BY a, b
-                    HAVING last_day<{self.max_day - 200} AND last_day>200
-                )
                 SELECT ar.archetype,
                        sum(rel.trust)    AS sum_trust,
                        sum(rel.affinity) AS sum_affinity,
                        count()           AS n_pairs
-                FROM bp
-                JOIN agent_registry ar ON ar.run_id = '{rid}' AND bp.a = ar.agent_id
-                JOIN agent_relations rel ON rel.run_id = '{rid}'
-                    AND rel.subject_id = bp.a AND rel.object_id = bp.b AND rel.day_id = bp.last_day
+                FROM (
+                    SELECT subject_id AS a, object_id AS b, day_id AS last_day,
+                           trust, affinity
+                    FROM agent_relations
+                    WHERE run_id = '{rid}' AND slot_id = 9
+                      AND (subject_id, object_id, day_id) IN (
+                          SELECT greatest(from_id,to_id) AS a,
+                                 least(from_id,to_id)    AS b,
+                                 max(day_id)             AS last_day
+                          FROM interactions
+                          WHERE run_id = '{rid}'
+                          GROUP BY a, b
+                          HAVING last_day < {self.max_day - 200} AND last_day > 200
+                      )
+                ) rel
+                JOIN agent_registry ar ON ar.run_id = '{rid}' AND rel.a = ar.agent_id
                 GROUP BY ar.archetype
             """)
             if not sub_df.empty:
