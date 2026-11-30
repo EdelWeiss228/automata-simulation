@@ -34,6 +34,7 @@ LOG_PATH = OUTPUT_DIR / "analysis.log"
 STATUS_PATH = OUTPUT_DIR / "analysis_status.json"
 
 STEPS = [
+    ("validate_v3", ["scripts/validate_v3_batch.py", "--full"]),
     ("baseline_9", ["scripts/baseline_9.py"]),
     ("hypotheses_9", ["scripts/hypotheses_9.py"]),
     ("mega_research", ["scripts/mega_research.py"]),
@@ -159,6 +160,12 @@ def main() -> int:
                 f"--- {name}: returncode={returncode}, {elapsed:.0f} s ---\n"
             )
             log.flush()
+            if name == "validate_v3" and not ok:
+                log.write(
+                    "validation failed; heavy analyzers are not started\n"
+                )
+                log.flush()
+                break
 
     payload = {
         "schema": "automata-analysis-status/v1",

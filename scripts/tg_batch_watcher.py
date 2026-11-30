@@ -125,7 +125,8 @@ V3 = Batch(
         "batch",
         "--output-dir", "data/v3",
         "--days", "1213",
-        "--threads", "8",
+        "--jobs", "6",
+        "--threads", "2",
         "--checkpoint-every", "30",
         "--clickhouse-required",
         "--no-csv",
@@ -542,6 +543,34 @@ def latest_manifest(batch, running_only=False):
     )
 
 
+def batch_jobs(batch):
+    """Сколько сценариев batch выполняет одновременно (``--jobs``)."""
+    if batch.engine != "rust":
+        return 1
+    for pid in rust_batch_pids(batch):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                argv = [
+                    part.decode("utf-8", "replace")
+                    for part in handle.read().split(b"\0")
+                    if part
+                ]
+        except OSError:
+            continue
+        for index, arg in enumerate(argv):
+            value = None
+            if arg == "--jobs" and index + 1 < len(argv):
+                value = argv[index + 1]
+            elif arg.startswith("--jobs="):
+                value = arg.split("=", 1)[1]
+            if value is not None:
+                try:
+                    return max(1, int(value))
+                except ValueError:
+                    pass
+    return max(1, len(manifest_summary(batch)["running"]))
+
+
 def batch_done(batch):
     if batch.engine == "python":
         if not batch.done_dir or not os.path.isdir(batch.done_dir):
@@ -677,9 +706,19 @@ def timing_summary(batch):
         if not times:
             return None
         wall = sum(times) / len(times)
-        eta = remaining * wall
+        jobs = batch_jobs(batch)
+        effective = min(jobs, max(1, remaining))
+        eta = remaining * wall / effective
+        parallel = (
+            f"\nПараллельно: <b>{effective}</b>"
+            + (f" из {jobs}" if effective < jobs else "")
+            + " сценариев"
+            if effective > 1
+            else ""
+        )
         return (
             f"Среднее время: <b>{wall / 60:.1f} мин</b> на прогон"
+            f"{parallel}"
             f"\nОсталось: {remaining}, оценка: <b>{format_duration(eta)}</b>"
         )
 
@@ -1045,23 +1084,36 @@ def batch_details(batch):
     if summary["running"]:
         names = ", ".join(
             html.escape(str(item.get("run_name", "?")))
-            for item in summary["running"][:3]
+            for item in summary["running"][:4]
         )
+        extra = len(summary["running"]) - 4
+        if extra > 0:
+            names += f" и ещё {extra}"
         lines.append(f"▶️ Сейчас: {names}")
 
     day = batch_day(batch)
     if day:
         suffix = ""
+        label = f"{day}"
         if batch.engine == "rust":
-            current = latest_manifest(batch, running_only=True)
-            if current:
-                real = simulation_date(batch, day - 1)
-                if real is not None:
-                    suffix = f" ({real})"
+            running_days = [
+                int(item.get("days_completed", 0) or 0)
+                for item in summary["running"]
+            ]
+            if running_days:
+                low, high = min(running_days), max(running_days)
+                label = f"{low}" if low == high else f"{low}–{high}"
+                day = low
+            real = simulation_date(batch, max(0, day - 1))
+            if real is not None:
+                suffix = f" ({real})"
         else:
             sim_date = batch.start_date + timedelta(days=max(0, day - 1))
             suffix = f" ({sim_date.strftime('%d.%m.%Y')})"
-        lines.append(f"Текущий день: <b>{day}/{batch.total_days}</b>{suffix}")
+        lines.append(
+            f"{'Текущие дни' if '–' in label else 'Текущий день'}: "
+            f"<b>{label}/{batch.total_days}</b>{suffix}"
+        )
 
     timing = timing_summary(batch)
     if timing:

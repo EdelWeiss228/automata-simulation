@@ -111,6 +111,36 @@ def nonzero_sql() -> str:
     return " OR ".join(parts)
 
 
+def weighted_row(row) -> dict[str, float]:
+    """Mean emotional vector and mean absolute value for one aggregate row."""
+    contacts = float(row.contacts)
+    if contacts <= 0:
+        return {}
+    values = {"contacts": contacts}
+    for prefix in ("from", "to"):
+        for axis in AXES:
+            values[f"{prefix}_{axis}"] = (
+                float(getattr(row, f"{prefix}_{axis}_sum")) / contacts
+            )
+            values[f"{prefix}_{axis}_abs"] = (
+                float(getattr(row, f"{prefix}_{axis}_abs")) / contacts
+            )
+    return values
+
+
+def intensity_row(row) -> float:
+    """Mean absolute emotion of both participants after a contact."""
+    contacts = float(row.contacts)
+    if contacts <= 0:
+        return 0.0
+    total = sum(
+        float(getattr(row, f"{prefix}_{axis}_abs"))
+        for prefix in ("from", "to")
+        for axis in AXES
+    )
+    return total / (2.0 * len(AXES) * contacts)
+
+
 def main() -> int:
     cohort.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     cohort.PLOTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -118,79 +148,40 @@ def main() -> int:
     client = connect()
 
     scope = cohort.run_ids()
-    sql = f"""
-        SELECT run_id, day_id, slot_id, type,
-               count() AS contacts,
-               countIf({nonzero_sql()}) AS nonzero,
-               {sums_sql("from")},
-               {sums_sql("to")}
-        FROM interactions
-        WHERE run_id IN ({scope})
-        GROUP BY run_id, day_id, slot_id, type
-    """
+
+    def aggregate(group_by: str) -> pd.DataFrame:
+        sql = f"""
+            SELECT {group_by},
+                   count() AS contacts,
+                   countIf({nonzero_sql()}) AS nonzero,
+                   {sums_sql("from")},
+                   {sums_sql("to")}
+            FROM interactions
+            WHERE run_id IN ({scope})
+            GROUP BY {group_by}
+        """
+        return client.query_df(sql)
+
     print("📥  Агрегация эмоций после контактов…", flush=True)
-    frame = client.query_df(sql)
-    if frame.empty:
+    overall = aggregate("type")
+    if overall.empty:
         print("Нет данных: v3-прогоны ещё не записали контакты.", flush=True)
         return 2
+    by_slot_frame = aggregate("slot_id, type")
+    by_day_frame = aggregate("day_id, type")
 
-    frame["type"] = frame["type"].astype(int)
-    frame["slot_id"] = frame["slot_id"].astype(int)
-    frame["day_id"] = frame["day_id"].astype(int)
-    for column in frame.columns:
-        if column.endswith("_sum") or column.endswith("_abs"):
-            frame[column] = frame[column].astype(float)
-
-    frame["from_abs_total"] = frame[[f"from_{axis}_abs" for axis in AXES]].sum(axis=1)
-    frame["to_abs_total"] = frame[[f"to_{axis}_abs" for axis in AXES]].sum(axis=1)
-    frame["intensity"] = (
-        frame["from_abs_total"] + frame["to_abs_total"]
-    ) / (2.0 * len(AXES) * frame["contacts"].clip(lower=1))
-    frame["weighted_intensity"] = frame["intensity"] * frame["contacts"]
-
-    total_contacts = float(frame["contacts"].sum())
-    total_nonzero = float(frame["nonzero"].sum())
-
-    def weighted(group: pd.DataFrame) -> dict[str, float]:
-        contacts = float(group["contacts"].sum())
-        if contacts <= 0:
-            return {}
-        values = {"contacts": contacts}
-        for prefix in ("from", "to"):
-            for axis in AXES:
-                values[f"{prefix}_{axis}"] = (
-                    float(group[f"{prefix}_{axis}_sum"].sum()) / contacts
-                )
-                values[f"{prefix}_{axis}_abs"] = (
-                    float(group[f"{prefix}_{axis}_abs"].sum()) / contacts
-                )
-        return values
-
+    total_contacts = float(overall["contacts"].sum())
+    total_nonzero = float(overall["nonzero"].sum())
     by_outcome = {
-        outcome: weighted(frame[frame["type"] == outcome])
-        for outcome in (-1, 0, 1)
+        int(row.type): weighted_row(row) for row in overall.itertuples()
     }
-
-    def intensity_table(keys: list[str]) -> pd.DataFrame:
-        table = (
-            frame.groupby(keys, as_index=False)
-            .agg(
-                contacts=("contacts", "sum"),
-                weighted=("weighted_intensity", "sum"),
-            )
-        )
-        table["intensity"] = table["weighted"] / table["contacts"].clip(lower=1)
-        return table
-
-    slot_table = intensity_table(["slot_id", "type"])
-    day_table = intensity_table(["day_id", "type"])
     by_slot = {
-        (int(row.slot_id), int(row.type)): float(row.intensity)
-        for row in slot_table.itertuples()
+        (int(row.slot_id), int(row.type)): intensity_row(row)
+        for row in by_slot_frame.itertuples()
     }
     by_day = {
-        (int(row.day_id), int(row.type)): float(row.intensity)
-        for row in day_table.itertuples()
+        (int(row.day_id), int(row.type)): intensity_row(row)
+        for row in by_day_frame.itertuples()
     }
 
     # Dyadic alignment: Pearson correlation between the two sides of a contact.
@@ -239,13 +230,10 @@ def main() -> int:
 
     # ── Plot 2: emotional intensity by slot and outcome ─────────────────────
     fig, ax = plt.subplots(figsize=(10, 5))
-    slots = sorted(frame["slot_id"].unique())
+    slots = sorted({slot for slot, _ in by_slot})
     width = 0.26
     for offset, outcome in enumerate((-1, 0, 1)):
-        values = [
-            by_slot.get((int(slot), outcome), 0.0)
-            for slot in slots
-        ]
+        values = [by_slot.get((slot, outcome), 0.0) for slot in slots]
         ax.bar(
             np.array(slots) + (offset - 1) * width,
             values,
@@ -264,14 +252,15 @@ def main() -> int:
     # ── Plot 3: daily intensity ─────────────────────────────────────────────
     fig, ax = plt.subplots(figsize=(12, 5))
     for outcome in (-1, 0, 1):
-        days = []
-        values = []
-        for day in sorted(frame["day_id"].unique()):
-            intensity = by_day.get((int(day), outcome))
-            if intensity is None:
-                continue
-            days.append(int(day))
-            values.append(intensity)
+        points = sorted(
+            (day, value)
+            for (day, kind), value in by_day.items()
+            if kind == outcome
+        )
+        if not points:
+            continue
+        days = [point[0] for point in points]
+        values = [point[1] for point in points]
         series = pd.Series(values, index=days).rolling(14, min_periods=1).mean()
         ax.plot(series.index, series.values, label=OUTCOME_RU[outcome], color=OUTCOME_COLORS[outcome])
     ax.set_xlabel("День симуляции")

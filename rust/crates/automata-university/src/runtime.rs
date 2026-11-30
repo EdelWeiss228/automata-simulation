@@ -204,6 +204,11 @@ impl University {
         &self.population.students[index]
     }
 
+    /// Stable numeric id of the agent at the current dense `index`.
+    pub fn stable_id(&self, index: usize) -> u32 {
+        self.population.students[index].stable_id
+    }
+
     pub fn status(&self, index: usize) -> AgentStatus {
         self.statuses[index]
     }

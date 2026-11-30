@@ -520,8 +520,8 @@ impl Session {
                     row.field(&self.run_id_text)
                         .display(day_id)
                         .display(event.slot_id)
-                        .display(event.from.index())
-                        .display(event.to.index())
+                        .display(self.university.stable_id(event.from.index()))
+                        .display(self.university.stable_id(event.to.index()))
                         .display(event.outcome.as_i8());
                     for axis in EmotionAxis::ALL {
                         row.display(event.from_emotions.get(axis).get());
@@ -558,8 +558,8 @@ impl Session {
                         row.field(&self.run_id_text)
                             .display(day_id)
                             .display(CLEANUP_SLOT_ID)
-                            .display(from)
-                            .display(to);
+                            .display(self.university.stable_id(from))
+                            .display(self.university.stable_id(to));
                         for axis in RelationAxis::ALL {
                             row.display(relation.get(axis));
                         }
@@ -749,13 +749,13 @@ impl Session {
     fn log_registry(&mut self) -> Result<(), RunError> {
         let mut buffer = String::new();
         let mut row = CsvRow::new();
-        for (index, student) in self.university.population.students.iter().enumerate() {
+        for student in &self.university.population.students {
             if !self.logged_registry.insert(student.string_id.clone()) {
                 continue;
             }
             row.clear();
             row.field(&self.run_id_text)
-                .display(index)
+                .display(student.stable_id)
                 .field(&student.string_id)
                 .field(&student.name)
                 .field(&student.group)
@@ -1174,7 +1174,7 @@ fn append_states(
         row.field(run_id)
             .display(day_id)
             .display(slot_id)
-            .display(index);
+            .display(university.stable_id(index));
         for axis in EmotionAxis::ALL {
             row.display(agent.emotions.get(axis).get());
         }

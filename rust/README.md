@@ -45,6 +45,9 @@ analytics and Telegram.
   last checkpoint, registry rebuild after a resume, `CLEANUP` states/relations
   and per-slot interactions with both participants' post-contact emotional
   vectors (`from_*` and `to_*` columns in `interactions`);
+- stable numeric student IDs in every table: IDs are assigned once, survive
+  rotations and are checkpointed (snapshot v2), so `agent_id` never merges
+  two different students;
 - a `simulation_days` calendar table and CSV: real dates, weekdays and
   `is_sunday`, rebuilt on every open so the summer gap never breaks the
   weekday mapping;

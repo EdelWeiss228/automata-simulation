@@ -92,6 +92,11 @@ impl Default for PopulationConfig {
 pub struct Student {
     /// Human-readable stable identifier: `S-П-24-1-01` or `M-ММ-24-01`.
     pub string_id: String,
+    /// Numeric identity used by every ClickHouse table.  Dense indices are
+    /// rebuilt after each rotation, so logging them would merge different
+    /// students; this id is assigned once when the student is created and
+    /// never reused.
+    pub stable_id: u32,
     pub name: String,
     pub archetype: ArchetypeKind,
     pub sensitivity: f32,
@@ -145,6 +150,9 @@ pub struct Population {
     pub current_year: i32,
     config: PopulationConfig,
     rng: DeterministicRng,
+    /// Next unused `Student::stable_id`.  It is checkpointed explicitly so a
+    /// resumed run can never reuse the id of a student who has already left.
+    next_stable_id: u32,
     /// Empirical archetype distribution of the initial bachelors/masters.
     /// v2 freezes these after the first population and reuses them for every
     /// later cohort, so new students preserve the original mix.
@@ -161,6 +169,7 @@ impl Population {
             current_year: config.start_year,
             config,
             rng: DeterministicRng::new(seed),
+            next_stable_id: 0,
             bachelor_rotation_weights: [0; 9],
             master_rotation_weights: [0; 9],
         };
@@ -225,12 +234,14 @@ impl Population {
         (self.bachelor_rotation_weights, self.master_rotation_weights)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_snapshot_parts(
         students: Vec<Student>,
         groups: GroupRegistry,
         current_year: i32,
         config: PopulationConfig,
         rng_state: u64,
+        next_stable_id: u32,
         bachelor_rotation_weights: [u32; 9],
         master_rotation_weights: [u32; 9],
     ) -> Self {
@@ -240,9 +251,14 @@ impl Population {
             current_year,
             config,
             rng: DeterministicRng::new(rng_state),
+            next_stable_id,
             bachelor_rotation_weights,
             master_rotation_weights,
         }
+    }
+
+    pub(crate) fn next_stable_id(&self) -> u32 {
+        self.next_stable_id
     }
 
     pub fn total(&self) -> usize {
@@ -481,10 +497,13 @@ impl Population {
         let emotions = EmotionVector::random(&mut self.rng, -15, 15);
         let sportiness = self.rng.next_f32();
         let skip_tendency = 0.3 * self.rng.next_f32();
+        let stable_id = self.next_stable_id;
+        self.next_stable_id += 1;
 
         Student {
             name: string_id.clone(),
             string_id,
+            stable_id,
             archetype,
             sensitivity,
             sportiness,
@@ -661,6 +680,65 @@ mod tests {
             .map(|student| student.string_id.clone())
             .collect();
         assert_eq!(ids.len(), 1620);
+    }
+
+    #[test]
+    fn stable_ids_are_unique_and_survive_rotation() {
+        let mut population = population();
+        let before: BTreeMap<String, u32> = population
+            .students
+            .iter()
+            .map(|student| (student.string_id.clone(), student.stable_id))
+            .collect();
+        assert_eq!(before.len(), 1_620);
+        assert_eq!(
+            before.values().copied().collect::<BTreeSet<_>>().len(),
+            1_620
+        );
+        assert_eq!(population.next_stable_id(), 1_620);
+
+        population.rotate(2025);
+        let first_next = population.next_stable_id();
+        assert!(first_next >= 1_620 + 375);
+        for student in &population.students {
+            match before.get(&student.string_id) {
+                Some(stable_id) => assert_eq!(student.stable_id, *stable_id),
+                None => assert!(student.stable_id >= 1_620),
+            }
+        }
+        let current: BTreeSet<u32> = population
+            .students
+            .iter()
+            .map(|student| student.stable_id)
+            .collect();
+        assert_eq!(current.len(), population.total());
+        assert_eq!(
+            population.next_stable_id(),
+            current.iter().max().unwrap() + 1
+        );
+
+        let continuing: BTreeMap<String, u32> = population
+            .students
+            .iter()
+            .map(|student| (student.string_id.clone(), student.stable_id))
+            .collect();
+        population.rotate(2026);
+        assert!(population.next_stable_id() > first_next);
+        let after_second = population.next_stable_id();
+        let max_after_second = population
+            .students
+            .iter()
+            .map(|student| student.stable_id)
+            .max()
+            .unwrap();
+        assert_eq!(after_second, max_after_second + 1);
+        for student in &population.students {
+            if let Some(stable_id) = continuing.get(&student.string_id) {
+                assert_eq!(student.stable_id, *stable_id);
+            } else {
+                assert!(student.stable_id >= first_next);
+            }
+        }
     }
 
     #[test]

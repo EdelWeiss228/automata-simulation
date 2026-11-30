@@ -22,7 +22,7 @@ use crate::schedule::{PAIRS_PER_DAY, ScheduleBook, WEEKDAYS, WeekSchedule};
 use super::{University, UniversityConfig};
 
 pub const SNAPSHOT_MAGIC: [u8; 8] = *b"AUTOV3U1";
-pub const SNAPSHOT_VERSION: u32 = 1;
+pub const SNAPSHOT_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SnapshotError {
@@ -62,6 +62,7 @@ impl University {
 
         writer.u64(self.population.rng_state());
         writer.i32(self.population.current_year);
+        writer.u32(self.population.next_stable_id());
         let (bachelor_weights, master_weights) = self.population.rotation_weights();
         write_weights(&mut writer, bachelor_weights);
         write_weights(&mut writer, master_weights);
@@ -154,6 +155,7 @@ impl University {
         let population_config = read_population_config(&mut reader)?;
         let population_rng = reader.u64()?;
         let current_year = reader.i32()?;
+        let next_stable_id = reader.u32()?;
         let bachelor_weights = read_weights(&mut reader)?;
         let master_weights = read_weights(&mut reader)?;
 
@@ -176,6 +178,7 @@ impl University {
             students.push(read_student(&mut reader)?);
         }
         validate_student_groups(&students, &group_names)?;
+        validate_stable_ids(&students, next_stable_id)?;
 
         let world_config = read_world_config(&mut reader)?;
         let world_rng = reader.u64()?;
@@ -251,6 +254,7 @@ impl University {
             current_year,
             population_config,
             population_rng,
+            next_stable_id,
             bachelor_weights,
             master_weights,
         );
@@ -433,6 +437,7 @@ fn read_world_config(reader: &mut Reader<'_>) -> Result<WorldConfig, SnapshotErr
 
 fn write_student(writer: &mut Writer, student: &Student) {
     writer.string(&student.string_id);
+    writer.u32(student.stable_id);
     writer.string(&student.name);
     writer.u8(archetype_id(student.archetype));
     writer.f32(student.sensitivity);
@@ -473,6 +478,25 @@ fn validate_group_entries(groups: &[(String, u32)]) -> Result<(), SnapshotError>
     Ok(())
 }
 
+fn validate_stable_ids(students: &[Student], next_stable_id: u32) -> Result<(), SnapshotError> {
+    let mut seen = BTreeSet::new();
+    for student in students {
+        if student.stable_id >= next_stable_id {
+            return Err(SnapshotError::InvalidData(format!(
+                "student {} has stable id {} but next id is {next_stable_id}",
+                student.string_id, student.stable_id
+            )));
+        }
+        if !seen.insert(student.stable_id) {
+            return Err(SnapshotError::InvalidData(format!(
+                "duplicate stable id {} for student {}",
+                student.stable_id, student.string_id
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_student_groups(
     students: &[Student],
     group_names: &[Option<&str>],
@@ -499,6 +523,7 @@ fn validate_student_groups(
 
 fn read_student(reader: &mut Reader<'_>) -> Result<Student, SnapshotError> {
     let string_id = reader.string()?;
+    let stable_id = reader.u32()?;
     let name = reader.string()?;
     let archetype = read_archetype(reader.u8()?)?;
     let sensitivity = reader.f32()?;
@@ -518,6 +543,7 @@ fn read_student(reader: &mut Reader<'_>) -> Result<Student, SnapshotError> {
 
     Ok(Student {
         string_id,
+        stable_id,
         name,
         archetype,
         sensitivity,
@@ -786,6 +812,23 @@ mod tests {
         assert_eq!(restored.days_completed(), original.days_completed());
         assert_eq!(restored.len(), original.len());
         assert_eq!(restored.population.total(), original.population.total());
+        assert_eq!(
+            restored.population.next_stable_id(),
+            original.population.next_stable_id()
+        );
+        let original_ids: Vec<u32> = original
+            .population
+            .students
+            .iter()
+            .map(|student| student.stable_id)
+            .collect();
+        let restored_ids: Vec<u32> = restored
+            .population
+            .students
+            .iter()
+            .map(|student| student.stable_id)
+            .collect();
+        assert_eq!(restored_ids, original_ids);
         assert_eq!(restored.schedules.len(), original.schedules.len());
         assert_eq!(restored.rotations.len(), original.rotations.len());
         assert_eq!(restored.world.relations, original.world.relations);
@@ -863,6 +906,7 @@ mod tests {
     fn student_group_validation_rejects_unknown_ids() {
         let student = Student {
             string_id: "S-1".to_string(),
+            stable_id: 0,
             name: "test".to_string(),
             archetype: ArchetypeKind::Erudition,
             sensitivity: 0.5,
