@@ -54,8 +54,9 @@ analytics and Telegram.
 - a sequential batch runner that skips completed scenarios, resumes failed or
   interrupted ones, and writes a `batch.txt` summary.
 
-The web frontend will be a static SPA served by `automata-web`; the API
-contract and stack are also described in the migration document.
+The web frontend is a static React/Vite SPA in `web/`, served by
+`automata-web`; the API contract and stack are also described in the migration
+document.
 
 ## Commands
 
@@ -111,9 +112,12 @@ workers):
 
 ```sh
 cargo run --release -p automata-cli -- batch \
-  --output-dir data/v3 --days 1213 --jobs 6 --threads 2 \
+  --output-dir data/v3 --days 1213 --jobs 5 --threads 2 \
   --checkpoint-every 30 --clickhouse
 ```
+
+`--jobs 5 --threads 2` is the production configuration: it leaves CPU, thermal
+and power headroom on the 6-core/12-thread server.
 
 After the batch, run the v3 analytics against the `automata_v3` cohort views
 (the script waits for 54 completed manifests and writes to
