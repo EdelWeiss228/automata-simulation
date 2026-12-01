@@ -8,6 +8,7 @@ import {
   type RunDetail,
   type RunSummary,
 } from './api'
+import Showcase from './Showcase'
 
 const numberFormat = new Intl.NumberFormat('ru-RU')
 
@@ -31,6 +32,7 @@ function statusBadge(status: string) {
 }
 
 export default function App() {
+  const [view, setView] = useState<'showcase' | 'runs'>('showcase')
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -53,10 +55,11 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (view !== 'runs') return
     void refresh()
     const timer = window.setInterval(() => void refresh(), 5000)
     return () => window.clearInterval(timer)
-  }, [refresh])
+  }, [refresh, view])
 
   useEffect(() => {
     if (!selected) {
@@ -109,9 +112,27 @@ export default function App() {
         <div>
           <h1>automata v3</h1>
           <div className="sub">
-            {loading ? 'загрузка прогонов…' : `${totals.total} прогонов · данные из манифестов`}
+            {view === 'showcase'
+              ? 'витрина проекта'
+              : loading
+                ? 'загрузка прогонов…'
+                : `${totals.total} прогонов · данные из манифестов`}
           </div>
         </div>
+        <nav className="nav">
+          <button
+            className={view === 'showcase' ? 'active' : ''}
+            onClick={() => setView('showcase')}
+          >
+            Витрина
+          </button>
+          <button
+            className={view === 'runs' ? 'active' : ''}
+            onClick={() => setView('runs')}
+          >
+            Прогоны
+          </button>
+        </nav>
         <div className="spacer" />
         <input
           type="password"
@@ -124,12 +145,16 @@ export default function App() {
           }}
         />
         <button onClick={applyToken}>Применить</button>
-        <button onClick={() => void refresh()}>Обновить</button>
+        {view === 'runs' && <button onClick={() => void refresh()}>Обновить</button>}
       </header>
 
       <main>
-        {error && <div className="error visible">{error}</div>}
+        {view === 'runs' && error && <div className="error visible">{error}</div>}
 
+        {view === 'showcase' ? (
+          <Showcase key={tokenRevision} onOpenRuns={() => setView('runs')} />
+        ) : (
+          <>
         <div className="cards">
           <div className="card">
             <div className="label">Всего прогонов</div>
@@ -226,6 +251,8 @@ export default function App() {
         )}
 
         {selected && !detail && <div className="empty">Загрузка деталей…</div>}
+          </>
+        )}
       </main>
     </>
   )
