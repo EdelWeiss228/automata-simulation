@@ -1,4 +1,15 @@
-# Моделирование динамики социально-эмоциональных взаимодействий в коллективах дискретных автоматов
+# automata v3 — социально-эмоциональные взаимодействия дискретных автоматов
+
+**Rust-ядро · 1620 агентов · 54 сценария · 1213 дней · ClickHouse + Python-аналитика**
+
+<p>
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-std--only-b7410e?logo=rust&logoColor=white">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
+  <img alt="ClickHouse" src="https://img.shields.io/badge/ClickHouse-26.x-FFCC01?logo=clickhouse&logoColor=black">
+  <img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black">
+  <img alt="Validation" src="https://img.shields.io/badge/validation-26%2F26-3fb950">
+  <img alt="Scenarios" src="https://img.shields.io/badge/scenarios-54%2F54-3fb950">
+</p>
 
 Программный комплекс для исследования динамики социально-психологической структуры
 отношений в коллективах агентов. Проект выполнен в рамках научно-исследовательской
@@ -11,6 +22,98 @@
 > **Текущая версия — v3 (Rust).** Ветка `v3-rust-core` содержит актуальную
 > реализацию, а `main` синхронизирована с ней. Ветка `v2-fixed` заморожена:
 > она используется только для сравнения результатов и не развивается.
+
+---
+
+## Витрина
+
+| 54 сценария | 232 996 346 контактов | 26/26 проверок | 8/8 шагов аналитики |
+|---:|---:|---:|---:|
+| 18 серий × 3 инициализации | 1213 дней, 8 семестров | целостность и детерминизм | baseline → H1–H18 → эмоции |
+
+Веб-витрина (`web/`, вкладка «Витрина» в `automata-web`):
+
+![Веб-витрина automata v3](docs/assets/showcase.png)
+
+### Что подтвердилось
+
+| Результат | Значение |
+|---|---:|
+| Аттракторная сходимость финальных Trust-матриц | **r = 0,940** (min 0,745) |
+| Влияние Деструктора на распад пар | **OR = 1,072** |
+| Эффект первого семестра (path dependency) | **ρ = 0,899** |
+| Иерархия отказов по архетипам | Nihility 75,9 % → Harmony 2,6 % |
+| Отказ как самый интенсивный исход контакта | 4,91/4,93 против ~2,73–2,76 |
+| Отказ разделяет участников, успех и неудача — синхронизируют | r ≈ −0,21…−0,36 против 0,38–0,64 |
+
+### Что не подтвердилось
+
+- **Коллапс энтропии выбора:** 0,953 → 0,959, а не 0,9 → 0,15–0,25.
+- **Фазовый переход связности:** μ = 1,000 во всех семестрах.
+- **Цепная реакция отказов:** r = 0,278, но внутри архетипов всего 0,018.
+- **Эхо-камеры эмоций:** дисперсия ×1,04, Spearman ρ = 0,000.
+- **Семестровая амнезия:** H12 не подтверждена.
+- **Ловушка логарифма:** бимодальность есть у всех архетипов, не только у `log(U)`.
+- **Оппортунист в спортзале:** кластеризация 0,147–0,178 у всех.
+- **Тёплые острова:** крупные кластеры смешанные, а не гомогенные.
+- **Влияние инициализации:** EMPTY больше не даёт +25–30 % контактов; разброс <0,4 %.
+- **Джини отказов 0,189:** в v3 — 0,503, топ-10 % дают 33,7 % отказов.
+
+Это не регрессия, а результат чистой Rust-реализации: v3 исправляет
+особенности v2 (устойчивые ID, расписания после ротации, свободные места,
+секции спортзала) и показывает, какие макроэффекты действительно устойчивы,
+а какие были артефактами старого прогона. Подробный разбор — в
+[`docs/drafts/v3-results-2026-12-01.md`](docs/drafts/v3-results-2026-12-01.md).
+
+### Графики
+
+![Суммарные контакты по сценариям](docs/assets/01a_total_by_scenario.png)
+
+![Аттракторная сходимость сетей](docs/assets/07_attractor.png)
+
+![Воскресный сброс эмоций](docs/assets/10_sunday_reset.png)
+
+![Эмоции после контакта по исходам](docs/assets/19_contact_emotions_by_outcome.png)
+
+### Архитектура
+
+```mermaid
+flowchart TB
+    CLI[automata-cli] --> CORE[automata-core<br/>эмоции · отношения · RNG]
+    CLI --> UNI[automata-university<br/>календарь · кампус · ротация]
+    CLI --> IO[automata-io<br/>manifest · CSV · ClickHouse · resume]
+    IO --> CH[(ClickHouse)]
+    WEB[automata-web] --> RUNS[(data/v3)]
+    WEB --> SPA[web/dist<br/>React + Vite]
+    PY[Python-аналитика] --> CH
+    BOT[Telegram-бот] --> RUNS
+```
+
+### Быстрый старт
+
+```bash
+# Rust-ядро и тесты
+cd rust
+cargo build --release --workspace
+cargo test --workspace
+
+# Один сценарий
+cargo run --release -p automata-cli -- run \
+  --run-number 55 --output-dir ../data/v3/Run55_Erudition_EMPTY \
+  --days 1213 --threads 8 --checkpoint-every 30 --clickhouse
+
+# Полный батч: 54 сценария, 5 одновременно по 2 потока
+cargo run --release -p automata-cli -- batch \
+  --output-dir ../data/v3 --days 1213 \
+  --jobs 5 --threads 2 --checkpoint-every 30 \
+  --clickhouse --no-csv
+
+# Аналитика после батча
+cd ..
+./venv/bin/python scripts/run_v3_analysis.py
+```
+
+---
 
 ## Содержание
 
