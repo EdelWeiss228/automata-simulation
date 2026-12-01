@@ -296,6 +296,7 @@ def main() -> int:
     path4 = savefig(fig, "22_contact_emotion_alignment")
 
     # ── Report ──────────────────────────────────────────────────────────────
+    nonzero_text = f"{int(total_nonzero):,}".replace(",", " ")
     lines = [
         "# Эмоциональное состояние после контактов (v3)",
         "",
@@ -306,8 +307,8 @@ def main() -> int:
         "",
         f"- Контактов: **{int(total_contacts):,}**".replace(",", " "),
         f"- Строк, где хотя бы у одного участника вектор не нулевой: "
-        f"**{int(total_nonzero):,}** "
-        f"({100.0 * total_nonzero / total_contacts:.1f} %).".replace(",", " "),
+        f"**{nonzero_text}** "
+        f"({100.0 * total_nonzero / total_contacts:.1f} %).",
         "- В каждой строке сохранены семь осей инициатора и семь осей адресата "
         "сразу после реакции этого контакта.",
         "- Нулевой вектор — допустимое нейтральное состояние, а не пропуск: "
