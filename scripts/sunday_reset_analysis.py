@@ -784,7 +784,11 @@ class SundayResetAnalyzer:
         report_path = OUTPUT_DIR / "sunday_reset_report.md"
 
         def img(path: str, caption: str) -> str:
-            rel = Path(path).relative_to(OUTPUT_DIR.parent)
+            # Link relative to the report location.  The report lives in
+            # OUTPUT_DIR, while the plots live in PLOTS_DIR (normally its
+            # sibling), so a plain ``relative_to(OUTPUT_DIR.parent)`` gives
+            # ``plots/...`` and breaks in the rendered report.
+            rel = os.path.relpath(path, OUTPUT_DIR)
             return f"\n![{caption}]({rel})\n*{caption}*\n"
 
         # Интерпретация результатов
