@@ -85,42 +85,62 @@ pub fn serve(config: WebConfig) -> std::io::Result<()> {
 }
 
 pub fn handle_connection(mut stream: TcpStream, config: &WebConfig) {
-    let request = match read_request(&mut stream) {
-        Ok(request) => request,
-        Err(error) => {
-            // never answer a timed-out speculative connection: the browser may
-            // already have routed the next request through it.
-            if error == "idle" {
+    loop {
+        let request = match read_request(&mut stream) {
+            Ok(request) => request,
+            Err(error) => {
+                // never answer a timed-out speculative connection: the browser
+                // may already have routed the next request through it.
+                if error == "idle" {
+                    return;
+                }
+                let response = Response::json(
+                    400,
+                    format!("{{{}}}", json::field("error", &json::string(&error))),
+                );
+                let _ = response.write_to(&mut stream);
                 return;
             }
+        };
+
+        if needs_auth(&request.path) && !authorized(&request, config) {
             let response = Response::json(
-                400,
-                format!("{{{}}}", json::field("error", &json::string(&error))),
+                401,
+                format!(
+                    "{{{}}}",
+                    json::field("error", &json::string("authentication required"))
+                ),
             );
             let _ = response.write_to(&mut stream);
             return;
         }
-    };
 
-    if needs_auth(&request.path) && !authorized(&request, config) {
-        let response = Response::json(
-            401,
-            format!(
-                "{{{}}}",
-                json::field("error", &json::string("authentication required"))
-            ),
-        );
-        let _ = response.write_to(&mut stream);
-        return;
+        if request.method == "GET" && request.path == "/api/events" {
+            serve_events(&mut stream, config);
+            return;
+        }
+
+        let keep_alive = wants_keep_alive(&request);
+        let response = route(config, &request);
+        let written = if keep_alive {
+            response.write_keep_alive(&mut stream)
+        } else {
+            response.write_to(&mut stream)
+        };
+        if written.is_err() || !keep_alive {
+            return;
+        }
     }
+}
 
-    if request.method == "GET" && request.path == "/api/events" {
-        serve_events(&mut stream, config);
-        return;
-    }
-
-    let response = route(config, &request);
-    let _ = response.write_to(&mut stream);
+/// HTTP/1.1 defaults to a persistent connection; only an explicit
+/// `Connection: close` disables it.  This server does not parse HTTP/1.0
+/// clients separately, so a missing header is treated as keep-alive.
+fn wants_keep_alive(request: &Request) -> bool {
+    request
+        .header("connection")
+        .map(|value| !value.eq_ignore_ascii_case("close"))
+        .unwrap_or(true)
 }
 
 pub fn route(config: &WebConfig, request: &Request) -> Response {
@@ -237,7 +257,9 @@ fn static_route(config: &WebConfig, path: &str) -> Response {
         return not_found("not found");
     };
     if file.is_file() {
-        return file_response(&file);
+        // Vite fingerprints every asset in `assets/`, so those responses can
+        // be cached forever.  The shell and API stay `no-store`.
+        return file_response_with_cache(&file, relative.starts_with("assets/"));
     }
     // SPA fallback: unknown extension-less paths return the app shell.
     if Path::new(relative).extension().is_none() {
@@ -259,8 +281,19 @@ fn index_response(config: &WebConfig) -> Response {
 }
 
 fn file_response(path: &Path) -> Response {
+    file_response_with_cache(path, false)
+}
+
+fn file_response_with_cache(path: &Path, cache: bool) -> Response {
     match fs::read(path) {
-        Ok(bytes) => Response::new(200, content_type(path), bytes),
+        Ok(bytes) => {
+            let response = Response::new(200, content_type(path), bytes);
+            if cache {
+                response.with_header("Cache-Control", "public, max-age=31536000, immutable")
+            } else {
+                response
+            }
+        }
         Err(_) => not_found("file not found"),
     }
 }
@@ -500,7 +533,8 @@ mod tests {
         let web = root.join("dist");
         fs::create_dir_all(&web).unwrap();
         fs::write(web.join("index.html"), "<h1>app</h1>").unwrap();
-        fs::write(web.join("app.js"), "console.log(1)").unwrap();
+        fs::create_dir_all(web.join("assets")).unwrap();
+        fs::write(web.join("assets").join("app.js"), "console.log(1)").unwrap();
         let config = WebConfig {
             web_dir: web,
             ..WebConfig::default()
@@ -508,8 +542,14 @@ mod tests {
         let index = route(&config, &request("GET", "/"));
         assert_eq!(index.status, 200);
         assert_eq!(index.content_type, "text/html; charset=utf-8");
-        let script = route(&config, &request("GET", "/app.js"));
+        let script = route(&config, &request("GET", "/assets/app.js"));
         assert_eq!(script.content_type, "text/javascript; charset=utf-8");
+        assert!(
+            script
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Cache-Control" && value.contains("immutable"))
+        );
         assert_eq!(route(&config, &request("GET", "/../secret")).status, 404);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -519,5 +559,17 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn keep_alive_is_the_default_unless_the_client_opts_out() {
+        let mut request = request("GET", "/");
+        assert!(wants_keep_alive(&request));
+        request
+            .headers
+            .push(("connection".to_string(), "close".to_string()));
+        assert!(!wants_keep_alive(&request));
+        request.headers[0].1 = "keep-alive".to_string();
+        assert!(wants_keep_alive(&request));
     }
 }

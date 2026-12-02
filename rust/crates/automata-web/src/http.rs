@@ -69,6 +69,17 @@ impl Response {
     }
 
     pub fn write_to(&self, stream: &mut TcpStream) -> io::Result<()> {
+        self.write_with_connection(stream, false)
+    }
+
+    /// Writes a response while leaving the connection open for the next
+    /// request.  Used for browsers and SSH tunnels, where per-request
+    /// handshakes dominate the transfer time.
+    pub fn write_keep_alive(&self, stream: &mut TcpStream) -> io::Result<()> {
+        self.write_with_connection(stream, true)
+    }
+
+    fn write_with_connection(&self, stream: &mut TcpStream, keep_alive: bool) -> io::Result<()> {
         write!(
             stream,
             "HTTP/1.1 {} {}\r\n",
@@ -77,8 +88,19 @@ impl Response {
         )?;
         write!(stream, "Content-Type: {}\r\n", self.content_type)?;
         write!(stream, "Content-Length: {}\r\n", self.body.len())?;
-        write!(stream, "Connection: close\r\n")?;
-        write!(stream, "Cache-Control: no-store\r\n")?;
+        if keep_alive {
+            write!(stream, "Connection: keep-alive\r\n")?;
+            write!(stream, "Keep-Alive: timeout=10\r\n")?;
+        } else {
+            write!(stream, "Connection: close\r\n")?;
+        }
+        if !self
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+        {
+            write!(stream, "Cache-Control: no-store\r\n")?;
+        }
         write!(stream, "X-Content-Type-Options: nosniff\r\n")?;
         for (name, value) in &self.headers {
             write!(stream, "{name}: {value}\r\n")?;

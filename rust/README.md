@@ -158,8 +158,12 @@ cargo run --release -p automata-web -- \
 ```
 
 The server exposes `GET /api/health`, `/api/runs`, `/api/runs/<key>`,
-`/api/runs/<key>/reports`, `/api/events` (SSE), `/files/runs/<key>/<file>`,
-`/plots/<file>` and serves `web/dist` (or a built-in dashboard) at `/`.
+`/api/runs/<key>/reports`, `/api/runs/<key>/viewer`,
+`/api/runs/<key>/relations/<stable_id>`, `/api/scenarios`, `/api/events`
+(SSE), `/files/runs/<key>/<file>`, `/plots/<file>` and serves `web/dist`
+(or a built-in dashboard) at `/`.  Responses use HTTP keep-alive and
+fingerprinted `assets/` are cached immutably, which keeps the panel usable
+over a high-latency SSH tunnel.
 It never runs a simulation: long runs stay in `automata-cli`/systemd.
 `AUTOMATA_WEB_TOKEN` protects the API, files and plots with a bearer token;
 the dashboard itself is public so it can ask for the token.
