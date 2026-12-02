@@ -19,8 +19,10 @@ const CAMPUS_WIDTH = 1440
 const CAMPUS_HEIGHT = 9640
 
 const NODE_RADIUS = 6
+const ROOM_COLS = 6
 const GYM_COLS = 42
 const GYM_SECTIONS = 3
+const GYM_SECTION_COLS = GYM_COLS / GYM_SECTIONS
 
 export interface SeatPoint {
   x: number
@@ -164,7 +166,9 @@ function makeDesks(
     const seat = seats[index]
     desks.push({
       x: seat.x - 6,
-      y: seat.y + 5,
+      // The desk sits between the student and the front of the room, so the
+      // dot is drawn just below it instead of hovering in front of the desk.
+      y: seat.y - 15,
       width: stepX + 12,
       height: 8,
     })
@@ -286,6 +290,8 @@ export interface PlacedAgent {
   radius: number
   roomId: string
   section: number
+  seatIndex: number
+  cols: number
 }
 
 function seatAgents(
@@ -293,6 +299,7 @@ function seatAgents(
   seats: SeatPoint[],
   roomId: string,
   section: number,
+  cols: number,
 ): PlacedAgent[] {
   return agents.slice(0, seats.length).map((agent, index) => ({
     agent,
@@ -301,6 +308,8 @@ function seatAgents(
     radius: NODE_RADIUS,
     roomId,
     section,
+    seatIndex: index,
+    cols,
   }))
 }
 
@@ -323,6 +332,7 @@ function placeGym(
       layout.gymSections[section] ?? [],
       layout.gymBox!.room.id,
       section,
+      GYM_SECTION_COLS,
     ),
   )
 }
@@ -348,7 +358,7 @@ export function placeAgents(
   if (slot.kind === 'break') {
     const box = layout.corridorBox
     if (!box) return []
-    return seatAgents(all, box.seats, box.room.id, 0)
+    return seatAgents(all, box.seats, box.room.id, 0, GYM_COLS)
   }
 
   if (slot.kind === 'gym') {
@@ -373,7 +383,7 @@ export function placeAgents(
     }
     const box = layout.byId.get(roomId)
     if (!box) continue
-    placed.push(...seatAgents(agents, box.seats, roomId, 0))
+    placed.push(...seatAgents(agents, box.seats, roomId, 0, ROOM_COLS))
   }
 
   if (gymAgents.length > 0) {

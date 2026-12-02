@@ -13,6 +13,8 @@ import {
   type Slot,
 } from './layout'
 import type {
+  RelationEdge,
+  RelationGraphResponse,
   RelationsResponse,
   ViewerAgent,
   ViewerResponse,
@@ -139,9 +141,11 @@ export default function UniversityView({
   const [autoMode, setAutoMode] = useState<'day' | 'continuous' | null>(null)
   const [selected, setSelected] = useState<ViewerAgent | null>(null)
   const [inspecting, setInspecting] = useState<ViewerAgent | null>(null)
-  const [showRelations, setShowRelations] = useState(false)
+  const [showRelations, setShowRelations] = useState(true)
   const [relations, setRelations] = useState<RelationsResponse | null>(null)
   const [relationsError, setRelationsError] = useState('')
+  const [graph, setGraph] = useState<RelationEdge[] | null>(null)
+  const [graphError, setGraphError] = useState('')
   const [zoomPercent, setZoomPercent] = useState(100)
   const [builderOpen, setBuilderOpen] = useState(false)
 
@@ -188,7 +192,9 @@ export default function UniversityView({
       setSelected(null)
       setInspecting(null)
       setRelations(null)
-      setShowRelations(false)
+      setGraph(null)
+      setGraphError('')
+      setShowRelations(true)
       setAutoMode(null)
     } catch (caught) {
       setViewer(null)
@@ -201,6 +207,34 @@ export default function UniversityView({
   useEffect(() => {
     void loadViewer()
   }, [loadViewer, tokenRevision])
+
+  useEffect(() => {
+    if (!showRelations || !viewer) {
+      setGraph(null)
+      setGraphError('')
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const data = await api<RelationGraphResponse>(
+          `/api/runs/${encodeURIComponent(runKey)}/graph`,
+        )
+        if (!cancelled) {
+          setGraph(data.edges ?? [])
+          setGraphError('')
+        }
+      } catch (caught) {
+        if (!cancelled) {
+          setGraph(null)
+          setGraphError(caught instanceof Error ? caught.message : String(caught))
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [runKey, showRelations, viewer])
 
   useEffect(() => {
     if (!selected || !showRelations || !viewer) {
@@ -285,7 +319,6 @@ export default function UniversityView({
     setSlotIndex(0)
     setSelected(null)
     setInspecting(null)
-    setShowRelations(false)
     setRelations(null)
     const index = viewer?.weekday_index ?? 1
     setWeekday(Math.min(5, Math.max(0, index - 1)))
@@ -293,7 +326,6 @@ export default function UniversityView({
 
   function selectAgent(agent: ViewerAgent | null) {
     setSelected(agent)
-    setShowRelations(false)
     setRelations(null)
     if (!agent) setInspecting(null)
   }
@@ -357,8 +389,9 @@ export default function UniversityView({
               layout={layout}
               placed={placed}
               selected={selected}
-              relations={relations?.relations ?? null}
+              graphEdges={graph}
               showRelations={showRelations}
+              onToggleRelations={() => setShowRelations((value) => !value)}
               focusKey={`${runKey}:${slotKey(slot)}:${weekday}`}
               slot={slot}
               onSelect={selectAgent}
@@ -419,6 +452,7 @@ export default function UniversityView({
                 <strong>{activeRun?.interactions.toLocaleString('ru-RU') ?? '—'}</strong>
               </span>
             </div>
+            {graphError && <div className="uni-relations-error">{graphError}</div>}
 
             <div className="uni-slot-grid">
               {SLOT_SEQUENCE.map((item, index) => (
@@ -463,8 +497,8 @@ export default function UniversityView({
                 )}
                 {showRelations && relations && (
                   <div className="uni-relations-note">
-                    Показано {relations.relations.length} исходящих связей;
-                    линии — trust, зелёный положительный, красный отрицательный.
+                    У агента {relations.relations.length} связей; на карте —
+                    контакты текущего такта, полный список — в карточке.
                   </div>
                 )}
               </div>
@@ -549,6 +583,23 @@ export default function UniversityView({
                   <i style={{ background: axis.positiveColor }} />
                 </div>
               ))}
+            </div>
+
+            <div className="uni-side-title">ЛЕГЕНДА: СВЯЗИ</div>
+            <div className="uni-edge-legend">
+              <span>
+                <i className="success" /> успех
+              </span>
+              <span>
+                <i className="refusal" /> отказ
+              </span>
+              <span>
+                <i className="failure" /> неудача
+              </span>
+              <em>
+                цвет — результат контакта; связи строятся по рассадке текущего
+                такта
+              </em>
             </div>
 
             <button className="uni-button outline" onClick={onOpenRuns}>

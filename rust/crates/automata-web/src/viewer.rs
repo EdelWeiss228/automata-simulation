@@ -332,6 +332,80 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
     Ok(format!("{{\"viewer\":{body}}}"))
 }
 
+/// Undirected nonzero relation edges for the map.  Every pair is returned
+/// once, using the direction with the strongest relation, so the frontend can
+/// draw a social graph without rendering both `i -> j` and `j -> i`.
+pub fn graph_json(directory: &Path) -> Result<String, String> {
+    let university = load_university(directory)?;
+    let n = university.len();
+    let mut edges: Vec<(i16, usize, usize, i16, i16, i16)> = Vec::new();
+    for from in 0..n {
+        for to in (from + 1)..n {
+            let forward = university.world.relations[from * n + to];
+            let backward = university.world.relations[to * n + from];
+            let forward_strength = relation_strength(forward);
+            let backward_strength = relation_strength(backward);
+            let relation = if forward_strength >= backward_strength {
+                forward
+            } else {
+                backward
+            };
+            let strength = forward_strength.max(backward_strength);
+            if strength == 0 {
+                continue;
+            }
+            edges.push((
+                strength,
+                from,
+                to,
+                relation.get(RelationAxis::Trust),
+                relation.get(RelationAxis::Affinity),
+                relation.get(RelationAxis::Utility),
+            ));
+        }
+    }
+    edges.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then_with(|| left.1.cmp(&right.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+
+    let edges_json: Vec<String> = edges
+        .iter()
+        .map(|(_, from, to, trust, affinity, utility)| {
+            format!(
+                "{{{},{},{},{},{}}}",
+                json::field(
+                    "from",
+                    &university.population.students[*from].stable_id.to_string()
+                ),
+                json::field(
+                    "to",
+                    &university.population.students[*to].stable_id.to_string()
+                ),
+                json::field("trust", &trust.to_string()),
+                json::field("affinity", &affinity.to_string()),
+                json::field("utility", &utility.to_string())
+            )
+        })
+        .collect();
+
+    Ok(format!(
+        "{{{}}}",
+        json::field("edges", &format!("[{}]", edges_json.join(",")))
+    ))
+}
+
+fn relation_strength(relation: automata_core::Relation) -> i16 {
+    relation
+        .get(RelationAxis::Trust)
+        .abs()
+        .max(relation.get(RelationAxis::Affinity).abs())
+        .max(relation.get(RelationAxis::Utility).abs())
+}
+
 /// Outgoing relations of one stable agent id, sorted by absolute trust.
 pub fn relations_json(directory: &Path, stable_id: u32) -> Result<String, String> {
     let university = load_university(directory)?;
@@ -458,6 +532,17 @@ mod tests {
         let json = relations_json(&directory, 0).expect("relations");
         assert!(json.contains("\"from\""));
         assert!(json.contains("\"relations\""));
+        assert!(json.contains("\"trust\""));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn graph_contains_deduplicated_edges() {
+        let directory = test_run("graph");
+        let json = graph_json(&directory).expect("graph");
+        assert!(json.contains("\"edges\""));
+        assert!(json.contains("\"from\""));
+        assert!(json.contains("\"to\""));
         assert!(json.contains("\"trust\""));
         fs::remove_dir_all(&directory).unwrap();
     }

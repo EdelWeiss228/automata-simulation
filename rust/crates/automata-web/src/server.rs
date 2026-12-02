@@ -208,6 +208,10 @@ fn run_route(config: &WebConfig, rest: &str) -> Response {
             Ok(body) => Response::json(200, body),
             Err(_) => not_found("viewer state is not available"),
         },
+        Some("graph") => match viewer::graph_json(&directory) {
+            Ok(body) => Response::json(200, body),
+            Err(_) => not_found("relation graph is not available"),
+        },
         Some(rest) => {
             if let Some(id) = rest.strip_prefix("relations/") {
                 let id = crate::http::percent_decode(id);

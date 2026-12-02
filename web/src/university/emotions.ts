@@ -102,7 +102,10 @@ export function emotionColor(key: string, value: number): string {
   const pair = COLOR_MAP[key]
   if (!pair) return '#ffffff'
   const target = value > 0 ? pair[0] : pair[1]
-  const intensity = Math.min(Math.abs(value) / 30, 1)
+  // Final v3 emotions are usually small (1-3 on the -30..30 scale).  A small
+  // floor keeps the dominant axis visible instead of washing every dot out to
+  // white, while the value still controls saturation.
+  const intensity = Math.min(1, 0.3 + Math.abs(value) / 30)
   const red = 255 + (target[0] - 255) * intensity
   const green = 255 + (target[1] - 255) * intensity
   const blue = 255 + (target[2] - 255) * intensity

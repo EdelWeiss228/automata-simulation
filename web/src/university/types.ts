@@ -99,6 +99,18 @@ export interface RelationsResponse {
   relations: RelationEntry[]
 }
 
+export interface RelationEdge {
+  from: number
+  to: number
+  trust: number
+  affinity: number
+  utility: number
+}
+
+export interface RelationGraphResponse {
+  edges: RelationEdge[]
+}
+
 export interface ScenarioArchetype {
   name: string
   localized: string

@@ -825,6 +825,11 @@ select:hover {
   line-height: 1.2;
 }
 
+.uni-map-tools button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .uni-map-jumps {
   display: flex;
   align-items: center;
@@ -1264,6 +1269,45 @@ select:hover {
 .uni-emotion-legend em {
   color: #4b5563;
   font-style: normal;
+}
+
+.uni-edge-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.uni-edge-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.uni-edge-legend i {
+  width: 24px;
+  height: 0;
+  border-top: 2px dashed;
+  display: inline-block;
+}
+
+.uni-edge-legend i.success {
+  border-color: #d4a017;
+}
+
+.uni-edge-legend i.refusal {
+  border-color: #95a5a6;
+}
+
+.uni-edge-legend i.failure {
+  border-color: #ff4500;
+}
+
+.uni-edge-legend em {
+  color: #4b5563;
+  font-style: normal;
+  line-height: 1.4;
 }
 
 /* ── Agent inspector ──────────────────────────────────────────────────── */

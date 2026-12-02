@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { emotionColor } from './emotions'
+import { buildInteractions, type InteractionLine } from './interactions'
 import type { CampusLayout, PlacedAgent, Slot } from './layout'
 import { roomLabel } from './layout'
-import type { RelationEntry, ViewerAgent } from './types'
+import type { RelationEdge, ViewerAgent } from './types'
 
 interface CampusMapProps {
   layout: CampusLayout
   placed: PlacedAgent[]
   selected: ViewerAgent | null
-  relations: RelationEntry[] | null
+  graphEdges: RelationEdge[] | null
   showRelations: boolean
+  onToggleRelations: () => void
   focusKey: string
   slot: Slot
   onSelect: (agent: ViewerAgent | null) => void
@@ -46,12 +48,23 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
+function contactsLabel(count: number): string {
+  const last = count % 10
+  const lastTwo = count % 100
+  if (last === 1 && lastTwo !== 11) return `${count} контакт`
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
+    return `${count} контакта`
+  }
+  return `${count} контактов`
+}
+
 export default function CampusMap({
   layout,
   placed,
   selected,
-  relations,
+  graphEdges,
   showRelations,
+  onToggleRelations,
   focusKey,
   slot,
   onSelect,
@@ -271,48 +284,33 @@ export default function CampusMap({
     dragRef.current = null
   }
 
-  const selectedPosition = selected
-    ? placed.find((item) => item.agent.stable_id === selected.stable_id)
-    : null
-
-  const relationMap = useMemo(() => {
-    const map = new Map<number, RelationEntry>()
-    for (const relation of relations ?? []) {
-      map.set(relation.stable_id, relation)
-    }
-    return map
-  }, [relations])
+  const interactionLines = useMemo(
+    () =>
+      showRelations ? buildInteractions(placed, graphEdges, focusKey) : [],
+    [focusKey, graphEdges, placed, showRelations],
+  )
 
   const relationLines = useMemo(() => {
-    if (!showRelations || !selectedPosition || !relations) return []
-    const byStable = new Map(placed.map((item) => [item.agent.stable_id, item]))
-    const lines: {
-      key: number
-      x1: number
-      y1: number
-      x2: number
-      y2: number
-      color: string
-      width: number
-      opacity: number
-    }[] = []
-    for (const relation of relations.slice(0, 160)) {
-      const target = byStable.get(relation.stable_id)
-      if (!target) continue
-      const strength = Math.abs(relation.trust)
-      lines.push({
-        key: relation.stable_id,
-        x1: selectedPosition.x,
-        y1: selectedPosition.y,
-        x2: target.x,
-        y2: target.y,
-        color: relation.trust >= 0 ? '#1f9d55' : '#c0392b',
-        width: 0.6 + Math.min(2.6, strength / 24),
-        opacity: 0.18 + Math.min(0.55, strength / 110),
-      })
+    const selectedId = selected?.stable_id
+    const background: InteractionLine[] = []
+    const selectedLines: InteractionLine[] = []
+    for (const line of interactionLines) {
+      if (
+        selectedId !== undefined &&
+        (line.from === selectedId || line.to === selectedId)
+      ) {
+        selectedLines.push({ ...line, width: 2.2, opacity: 1 })
+      } else {
+        background.push(line)
+      }
     }
-    return lines
-  }, [placed, relations, selectedPosition, showRelations])
+    return { background, selected: selectedLines }
+  }, [interactionLines, selected?.stable_id])
+
+  const interactingIds = useMemo(
+    () => new Set(interactionLines.flatMap((line) => [line.from, line.to])),
+    [interactionLines],
+  )
 
   const hoverAgent = (event: React.MouseEvent, agent: ViewerAgent) => {
     const rect = stageRef.current?.getBoundingClientRect()
@@ -360,6 +358,7 @@ export default function CampusMap({
               {box.desks.map((desk, index) => (
                 <rect
                   key={index}
+                  className="map-desk"
                   x={desk.x}
                   y={desk.y}
                   width={desk.width}
@@ -465,7 +464,7 @@ export default function CampusMap({
         {placed.map((item) => {
           const agent = item.agent
           const isSelected = selected?.stable_id === agent.stable_id
-          const hasRelation = relationMap.has(agent.stable_id)
+          const hasRelation = interactingIds.has(agent.stable_id)
           return (
             <g key={agent.stable_id}>
               {isSelected && (
@@ -487,6 +486,9 @@ export default function CampusMap({
                 stroke={showRelations && hasRelation ? '#1b2631' : '#333333'}
                 strokeWidth={showRelations && hasRelation ? 1.6 : 0.8}
                 className="map-agent"
+                data-stable-id={agent.stable_id}
+                data-room={item.roomId}
+                data-group={agent.group}
                 onClick={(event) => {
                   event.stopPropagation()
                   if (movedRef.current) {
@@ -508,10 +510,12 @@ export default function CampusMap({
         })}
       </g>
     )
-  }, [placed, selected?.stable_id, showRelations, relationMap, onSelect, onOpenInspector])
+  }, [placed, selected?.stable_id, showRelations, interactingIds, onSelect, onOpenInspector])
 
   const corridorY = layout.corridorBox?.y ?? 0
   const gymY = layout.gymBox?.y ?? 0
+  const contactCount =
+    relationLines.background.length + relationLines.selected.length
 
   return (
     <div className="uni-map-pane">
@@ -520,11 +524,22 @@ export default function CampusMap({
           <strong>Карта кампуса</strong>
           <span>
             {placed.length > 0
-              ? `${placed.length} агентов на карте`
+              ? `${placed.length} агентов · ${
+                  showRelations
+                    ? contactsLabel(contactCount)
+                    : 'связи скрыты'
+                }`
               : 'все агенты вне кампуса'}
           </span>
         </div>
         <div className="uni-map-tools">
+          <button
+            className={showRelations ? 'active' : ''}
+            onClick={onToggleRelations}
+            title="Показать или скрыть контакты текущего такта"
+          >
+            Связи
+          </button>
           <button onClick={() => zoomBy(0.8)} title="Приблизить">
             +
           </button>
@@ -573,15 +588,37 @@ export default function CampusMap({
           />
           {roomLayer}
           {activeRoomLayer}
-          {relationLines.map((line) => (
+          {relationLines.background.map((line) => (
             <line
               key={`relation-${line.key}`}
+              className="map-relation"
+              data-from={line.from}
+              data-to={line.to}
+              data-outcome={line.outcome}
               x1={line.x1}
               y1={line.y1}
               x2={line.x2}
               y2={line.y2}
               stroke={line.color}
               strokeWidth={line.width}
+              strokeDasharray="4 3"
+              opacity={line.opacity}
+            />
+          ))}
+          {relationLines.selected.map((line) => (
+            <line
+              key={`selected-relation-${line.key}`}
+              className="map-relation selected"
+              data-from={line.from}
+              data-to={line.to}
+              data-outcome={line.outcome}
+              x1={line.x1}
+              y1={line.y1}
+              x2={line.x2}
+              y2={line.y2}
+              stroke={line.color}
+              strokeWidth={line.width}
+              strokeDasharray="5 3"
               opacity={line.opacity}
             />
           ))}
