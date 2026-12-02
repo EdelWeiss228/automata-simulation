@@ -6,7 +6,9 @@ description = "HTTP/JSON API and static dashboard for v3 simulation runs"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+automata-core = { path = "../automata-core" }
 automata-io = { path = "../automata-io" }
+automata-university = { path = "../automata-university" }
 
 [[bin]]
 name = "automata-web"

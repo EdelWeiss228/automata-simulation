@@ -9,6 +9,8 @@
 pub mod http;
 pub mod json;
 pub mod runs;
+pub mod scenarios;
 pub mod server;
+pub mod viewer;
 
 pub use server::{SERVICE_VERSION, WebConfig, serve};

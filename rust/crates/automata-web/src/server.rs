@@ -10,6 +10,8 @@ use std::time::Duration;
 use crate::http::{Request, Response, read_request};
 use crate::json;
 use crate::runs::{self, find_run, url_segment};
+use crate::scenarios;
+use crate::viewer;
 
 pub const SERVICE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -86,6 +88,11 @@ pub fn handle_connection(mut stream: TcpStream, config: &WebConfig) {
     let request = match read_request(&mut stream) {
         Ok(request) => request,
         Err(error) => {
+            // never answer a timed-out speculative connection: the browser may
+            // already have routed the next request through it.
+            if error == "idle" {
+                return;
+            }
             let response = Response::json(
                 400,
                 format!("{{{}}}", json::field("error", &json::string(&error))),
@@ -143,6 +150,9 @@ pub fn route(config: &WebConfig, request: &Request) -> Response {
     if path == "/api/runs" {
         return Response::json(200, runs::runs_json(&config.data_dir));
     }
+    if path == "/api/scenarios" {
+        return Response::json(200, scenarios::scenarios_json());
+    }
     if let Some(rest) = path.strip_prefix("/api/runs/") {
         return run_route(config, rest);
     }
@@ -174,7 +184,23 @@ fn run_route(config: &WebConfig, rest: &str) -> Response {
             ),
         ),
         Some("reports") => Response::json(200, runs::reports_json(&directory, &summary)),
-        Some(_) => not_found("unknown run resource"),
+        Some("viewer") => match viewer::viewer_json(&directory) {
+            Ok(body) => Response::json(200, body),
+            Err(_) => not_found("viewer state is not available"),
+        },
+        Some(rest) => {
+            if let Some(id) = rest.strip_prefix("relations/") {
+                let id = crate::http::percent_decode(id);
+                return match id.parse::<u32>() {
+                    Ok(stable_id) => match viewer::relations_json(&directory, stable_id) {
+                        Ok(body) => Response::json(200, body),
+                        Err(_) => not_found("agent relations are not available"),
+                    },
+                    Err(_) => not_found("agent not found"),
+                };
+            }
+            not_found("unknown run resource")
+        }
     }
 }
 
@@ -406,6 +432,12 @@ mod tests {
         let runs = route(&config, &request("GET", "/api/runs"));
         assert_eq!(runs.status, 200);
         assert!(String::from_utf8_lossy(&runs.body).contains("Run55_Erudition_EMPTY"));
+
+        let scenarios = route(&config, &request("GET", "/api/scenarios"));
+        assert_eq!(scenarios.status, 200);
+        let body = String::from_utf8_lossy(&scenarios.body);
+        assert!(body.contains("\"scenario_name\":\"Run55_Erudition_EMPTY\""));
+        assert!(body.contains("\"bachelor_total\":1500"));
 
         let detail = route(&config, &request("GET", "/api/runs/55"));
         assert_eq!(detail.status, 200);

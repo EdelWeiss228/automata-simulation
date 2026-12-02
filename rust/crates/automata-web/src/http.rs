@@ -96,7 +96,13 @@ pub fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 1024];
     loop {
-        let read = stream.read(&mut chunk).map_err(|error| error.to_string())?;
+        let read = stream.read(&mut chunk).map_err(|error| match error.kind() {
+            // A browser may open a speculative connection and leave it idle.
+            // Writing a response into that socket later poisons a request the
+            // browser has already queued on it, so signal "close silently".
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "idle".to_string(),
+            _ => error.to_string(),
+        })?;
         if read == 0 {
             return Err("connection closed before the request head".to_string());
         }

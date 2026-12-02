@@ -9,6 +9,15 @@ import {
   type RunSummary,
 } from './api'
 import Showcase from './Showcase'
+import UniversityView from './university/UniversityView'
+
+type View = 'showcase' | 'university' | 'runs'
+
+function viewFromHash(): View {
+  const hash = window.location.hash.replace('#', '')
+  if (hash === 'university' || hash === 'runs') return hash
+  return 'showcase'
+}
 
 const numberFormat = new Intl.NumberFormat('ru-RU')
 
@@ -32,7 +41,7 @@ function statusBadge(status: string) {
 }
 
 export default function App() {
-  const [view, setView] = useState<'showcase' | 'runs'>('showcase')
+  const [view, setView] = useState<View>(viewFromHash)
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -41,6 +50,19 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null)
   const [detail, setDetail] = useState<RunDetail | null>(null)
   const [reports, setReports] = useState<ReportFile[]>([])
+
+  useEffect(() => {
+    const next = `#${view}`
+    if (window.location.hash !== next) {
+      window.history.replaceState(null, '', next)
+    }
+  }, [view])
+
+  useEffect(() => {
+    const onHash = () => setView(viewFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   const refresh = useCallback(async () => {
     try {
@@ -114,9 +136,11 @@ export default function App() {
           <div className="sub">
             {view === 'showcase'
               ? 'витрина проекта'
-              : loading
-                ? 'загрузка прогонов…'
-                : `${totals.total} прогонов · данные из манифестов`}
+              : view === 'university'
+                ? 'карта кампуса · снимок последнего дня'
+                : loading
+                  ? 'загрузка прогонов…'
+                  : `${totals.total} прогонов · данные из манифестов`}
           </div>
         </div>
         <nav className="nav">
@@ -125,6 +149,12 @@ export default function App() {
             onClick={() => setView('showcase')}
           >
             Витрина
+          </button>
+          <button
+            className={view === 'university' ? 'active' : ''}
+            onClick={() => setView('university')}
+          >
+            Университет
           </button>
           <button
             className={view === 'runs' ? 'active' : ''}
@@ -153,6 +183,12 @@ export default function App() {
 
         {view === 'showcase' ? (
           <Showcase key={tokenRevision} onOpenRuns={() => setView('runs')} />
+        ) : view === 'university' ? (
+          <UniversityView
+            key={tokenRevision}
+            tokenRevision={tokenRevision}
+            onOpenRuns={() => setView('runs')}
+          />
         ) : (
           <>
         <div className="cards">
