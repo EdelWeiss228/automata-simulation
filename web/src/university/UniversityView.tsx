@@ -340,7 +340,9 @@ export default function UniversityView({
     }
     if (sessionBusy) return
     const timer = window.setTimeout(() => {
-      void stepSession({ direction: 'next' })
+      void stepSession({
+        day: Math.min(viewer.days_completed + 1, viewer.days_total),
+      })
     }, 820)
     return () => window.clearTimeout(timer)
   }, [dayAuto, session, sessionBusy, stepSession, viewer])

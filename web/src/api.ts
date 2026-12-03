@@ -61,7 +61,9 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     return await fetch(path, init)
   } catch (error) {
     // A kept-alive socket can be retired by the server exactly when the
-    // browser reuses it.  One fresh attempt hides that race from the UI.
+    // browser reuses it.  Retry only safe, idempotent GETs: replaying a
+    // state-changing POST could advance the session twice.
+    if ((init?.method ?? 'GET').toUpperCase() !== 'GET') throw error
     await new Promise((resolve) => setTimeout(resolve, 120))
     return fetch(path, init)
   }
