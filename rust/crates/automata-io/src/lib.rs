@@ -7,6 +7,7 @@ pub mod batch;
 pub mod clickhouse;
 pub mod csv;
 pub mod fsutil;
+pub mod history;
 pub mod manifest;
 pub mod run_id;
 pub mod runner;
@@ -17,6 +18,10 @@ pub mod uuid;
 pub use batch::{BATCH_SUMMARY_FILE, BatchError, BatchOptions, BatchOutcome, run_batch};
 pub use clickhouse::{ClickHouseClient, ClickHouseConfig, ClickHouseError};
 pub use csv::{CsvFile, CsvRow};
+pub use history::{
+    HISTORY_FILE, HISTORY_MAGIC, HISTORY_META_FILE, HISTORY_VERSION, HistoryEntry, HistoryError,
+    HistoryIndex, HistoryMeta, build_history,
+};
 pub use manifest::{DEFAULT_DAYS_TOTAL, MANIFEST_FORMAT, Manifest, ManifestError, RunStatus};
 pub use run_id::{
     RelationMode, SCENARIO_NAMES, Scenario, V2_LAST_RUN_NUMBER, V3_FIRST_RUN_NUMBER,

@@ -11,7 +11,7 @@ import type {
 interface AgentInspectorProps {
   viewer: ViewerState
   agent: ViewerAgent
-  runKey: string
+  sourceBase: string
   onClose: () => void
 }
 
@@ -67,7 +67,7 @@ function RelationValue({
 export default function AgentInspector({
   viewer,
   agent,
-  runKey,
+  sourceBase,
   onClose,
 }: AgentInspectorProps) {
   const [tab, setTab] = useState<Tab>('archetype')
@@ -90,7 +90,7 @@ export default function AgentInspector({
     void (async () => {
       try {
         const data = await api<RelationsResponse>(
-          `/api/runs/${encodeURIComponent(runKey)}/relations/${agent.stable_id}`,
+          `${sourceBase}/relations/${agent.stable_id}`,
         )
         if (!cancelled) {
           setRelations(data)
@@ -108,7 +108,7 @@ export default function AgentInspector({
     return () => {
       cancelled = true
     }
-  }, [agent.stable_id, relations, runKey, tab])
+  }, [agent.stable_id, relations, sourceBase, tab])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -376,8 +376,8 @@ export default function AgentInspector({
 
         <div className="agent-modal-foot">
           <span>
-            Просмотр состояния v3. Редактирование доступно только в
-            Python-интерфейсе v2.
+            Просмотр состояния v3. Демо и история работают без записи в
+            ClickHouse, CSV и манифесты.
           </span>
           <button onClick={onClose}>Закрыть</button>
         </div>

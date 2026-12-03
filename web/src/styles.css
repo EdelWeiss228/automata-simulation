@@ -816,6 +816,8 @@ select:hover {
 .uni-map-tools {
   display: flex;
   gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .uni-map-tools button {
@@ -3342,4 +3344,563 @@ select:hover {
   fill: #0b1220;
   font-size: 7px;
   font-weight: 700;
+}
+
+/* ── Demo modal ───────────────────────────────────────────────────────── */
+
+.uni-notice {
+  padding: 9px 12px;
+  border: 1px solid #2d4a63;
+  border-radius: 8px;
+  background: #10243a;
+  color: #a9c7e4;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.demo-modal {
+  width: min(860px, 100%);
+}
+
+.demo-tabs {
+  padding: 0 18px;
+}
+
+.demo-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.demo-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.demo-section h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.demo-grid label,
+.demo-counts label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.demo-grid input,
+.demo-grid select,
+.demo-counts input {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.demo-grid input:focus,
+.demo-grid select:focus,
+.demo-counts input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.demo-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.demo-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px 14px;
+  padding: 10px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.demo-counts label {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-transform: none;
+  font-size: 12px;
+}
+
+.demo-counts input {
+  width: 82px;
+  padding: 4px 7px;
+  text-align: right;
+}
+
+.demo-counts-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.demo-counts-head button {
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+.demo-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.demo-note code {
+  font-size: 11px;
+}
+
+.demo-json-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.demo-json {
+  width: 100%;
+  min-height: 300px;
+  resize: vertical;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0b1119;
+  color: #cfe3f7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.demo-json:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.demo-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #2d4a63;
+  border-radius: 10px;
+  background: #0d1b2a;
+}
+
+.demo-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.demo-preview-grid strong {
+  display: block;
+  color: var(--text);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.demo-warnings {
+  margin: 0;
+  padding-left: 18px;
+  color: #d9b45c;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.demo-foot {
+  justify-content: flex-end;
+}
+
+.demo-foot-note {
+  margin-right: auto;
+  max-width: 360px;
+  line-height: 1.45;
+}
+
+.demo-start-error {
+  margin: 0 18px 14px;
+}
+
+/* ── Day calendar ─────────────────────────────────────────────────────── */
+
+.uni-calendar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.uni-calendar-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.uni-calendar-arrow {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.uni-calendar-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.uni-calendar-day strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.uni-calendar-day strong span {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.uni-calendar-day em {
+  color: var(--muted);
+  font-style: normal;
+  font-size: 12px;
+}
+
+.uni-calendar-range {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.uni-calendar-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.uni-calendar-jump {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.uni-calendar-jump label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.uni-calendar-jump input {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.uni-calendar-jump input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.uni-day-input {
+  width: 82px;
+}
+
+.uni-day-auto {
+  border-color: #2d4a63;
+  color: var(--accent);
+}
+
+.uni-day-auto.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #04101f;
+  font-weight: 650;
+}
+
+.uni-calendar-busy {
+  color: var(--accent);
+  font-size: 16px;
+  line-height: 1;
+  padding-bottom: 6px;
+}
+
+.uni-calendar-note {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ── Campus map layers and filters ────────────────────────────────────── */
+
+.uni-map-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.uni-map-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.uni-map-crumbs button {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.uni-map-crumbs button:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.uni-map-crumbs button.active {
+  color: var(--accent);
+  border-color: #2d4a63;
+  background: #10243a;
+  font-weight: 650;
+}
+
+.uni-map-filter-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.uni-map-filter-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.uni-map-filter-controls select {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.map-overview-title {
+  font-size: 19px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  fill: #37474f;
+}
+
+.map-overview-subtitle {
+  font-size: 13px;
+  fill: #78909c;
+}
+
+.map-faculty-card {
+  cursor: pointer;
+}
+
+.map-faculty-card:hover rect {
+  filter: brightness(0.97);
+}
+
+.map-faculty-name {
+  font-size: 25px;
+  font-weight: 750;
+  fill: #263238;
+}
+
+.map-faculty-count {
+  font-size: 14px;
+  font-weight: 650;
+  fill: #546e7a;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-faculty-year {
+  font-size: 12px;
+  fill: #607d8b;
+}
+
+.map-faculty-value {
+  font-size: 12px;
+  font-weight: 650;
+  fill: #37474f;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-faculty-open {
+  font-size: 13px;
+  font-weight: 650;
+  fill: #1565c0;
+}
+
+.map-faculty-hint {
+  font-size: 11px;
+  fill: #90a4ae;
+}
+
+.map-faculty-heading {
+  font-size: 19px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  fill: #37474f;
+}
+
+.map-year-label {
+  font-size: 13px;
+  font-weight: 650;
+  fill: #546e7a;
+}
+
+.map-room {
+  cursor: pointer;
+}
+
+.map-room:hover rect:first-of-type {
+  filter: brightness(0.97);
+}
+
+.map-room-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  fill: #263238;
+  pointer-events: none;
+}
+
+.map-room-capacity {
+  font-size: 12px;
+  fill: #546e7a;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.map-room-open {
+  font-size: 11px;
+  fill: #1565c0;
+  pointer-events: none;
+}
+
+.map-focus-overline {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  fill: #78909c;
+}
+
+.map-focus-title {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  fill: #1c2833;
+}
+
+.map-focus-subtitle {
+  font-size: 13px;
+  fill: #607d8b;
+}
+
+.map-focus-capacity {
+  font-size: 22px;
+  font-weight: 700;
+  fill: #263238;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-focus-note {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  fill: #90a4ae;
+}
+
+.run-actions {
+  display: flex;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.run-actions button {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+@media (max-width: 900px) {
+  .uni-calendar-jump {
+    gap: 6px;
+  }
+  .demo-foot {
+    flex-wrap: wrap;
+  }
+  .demo-foot-note {
+    max-width: none;
+    flex-basis: 100%;
+  }
 }

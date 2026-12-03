@@ -16,6 +16,30 @@ pub const SEMINAR_CAPACITY: usize = 30;
 pub const CORRIDOR_CAPACITY: usize = 1500;
 pub const GYM_CAPACITY: usize = 1000;
 
+/// Room capacities of a campus instance.
+///
+/// The production campus always uses the v2 constants above.  Demo populations
+/// may be larger than the fixed 1620 roster, in which case the capacities grow
+/// with the group size instead of changing the frozen room identifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CampusCapacities {
+    pub lecture: usize,
+    pub seminar: usize,
+    pub corridor: usize,
+    pub gym: usize,
+}
+
+impl Default for CampusCapacities {
+    fn default() -> Self {
+        Self {
+            lecture: LECTURE_CAPACITY,
+            seminar: SEMINAR_CAPACITY,
+            corridor: CORRIDOR_CAPACITY,
+            gym: GYM_CAPACITY,
+        }
+    }
+}
+
 /// Columns used by the seating grid.  Lecture halls and seminars are narrow
 /// rooms; the corridor and the gym are wide open spaces.
 pub const NARROW_COLS: usize = 6;
@@ -72,10 +96,15 @@ pub struct Campus {
     rooms: BTreeMap<String, Room>,
     lecture_rooms: Vec<String>,
     seminar_rooms: Vec<String>,
+    capacities: CampusCapacities,
 }
 
 impl Campus {
     pub fn new(start_year: i32) -> Self {
+        Self::with_capacities(start_year, CampusCapacities::default())
+    }
+
+    pub fn with_capacities(start_year: i32, capacities: CampusCapacities) -> Self {
         let mut rooms = BTreeMap::new();
         let mut lecture_rooms = Vec::with_capacity(25);
         let mut seminar_rooms = Vec::with_capacity(75);
@@ -91,7 +120,7 @@ impl Campus {
                 Room {
                     id,
                     kind: RoomKind::Lecture,
-                    capacity: LECTURE_CAPACITY,
+                    capacity: capacities.lecture,
                 },
             );
         }
@@ -101,7 +130,7 @@ impl Campus {
             Room {
                 id: CORRIDOR_ID.to_string(),
                 kind: RoomKind::Corridor,
-                capacity: CORRIDOR_CAPACITY,
+                capacity: capacities.corridor,
             },
         );
 
@@ -118,7 +147,7 @@ impl Campus {
                 Room {
                     id,
                     kind: RoomKind::Seminar,
-                    capacity: SEMINAR_CAPACITY,
+                    capacity: capacities.seminar,
                 },
             );
         }
@@ -128,7 +157,7 @@ impl Campus {
             Room {
                 id: GYM_ID.to_string(),
                 kind: RoomKind::Gym,
-                capacity: GYM_CAPACITY,
+                capacity: capacities.gym,
             },
         );
 
@@ -138,7 +167,12 @@ impl Campus {
             rooms,
             lecture_rooms,
             seminar_rooms,
+            capacities,
         }
+    }
+
+    pub fn capacities(&self) -> CampusCapacities {
+        self.capacities
     }
 
     pub fn room(&self, id: &str) -> Option<&Room> {

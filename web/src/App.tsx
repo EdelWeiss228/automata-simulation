@@ -14,12 +14,35 @@ import UniversityView from './university/UniversityView'
 
 type View = 'showcase' | 'university' | 'apartment' | 'runs'
 
-function viewFromHash(): View {
-  const hash = window.location.hash.replace('#', '')
-  if (hash === 'university' || hash === 'apartment' || hash === 'runs') {
-    return hash
+interface HashState {
+  view: View
+  run: string | null
+  day: number | null
+}
+
+function hashState(): HashState {
+  const raw = window.location.hash.replace(/^#/, '')
+  const [path, query = ''] = raw.split('?')
+  const view: View =
+    path === 'university' || path === 'apartment' || path === 'runs'
+      ? path
+      : 'showcase'
+  const params = new URLSearchParams(query)
+  const run = params.get('run')
+  const dayParam = params.get('day')
+  const day = dayParam !== null && dayParam !== '' ? Number(dayParam) : null
+  return {
+    view,
+    run: run || null,
+    day: day !== null && Number.isFinite(day) ? Math.max(0, Math.floor(day)) : null,
   }
-  return 'showcase'
+}
+
+function universityHash(run: string | null, day: number | null): string {
+  if (!run) return '#university'
+  const params = new URLSearchParams({ run })
+  if (day !== null) params.set('day', String(day))
+  return `#university?${params.toString()}`
 }
 
 const numberFormat = new Intl.NumberFormat('ru-RU')
@@ -44,7 +67,12 @@ function statusBadge(status: string) {
 }
 
 export default function App() {
-  const [view, setView] = useState<View>(viewFromHash)
+  const [initialHash] = useState(hashState)
+  const [view, setView] = useState<View>(initialHash.view)
+  const [universityTarget, setUniversityTarget] = useState<{
+    run: string | null
+    day: number | null
+  }>({ run: initialHash.run, day: initialHash.day })
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -55,14 +83,21 @@ export default function App() {
   const [reports, setReports] = useState<ReportFile[]>([])
 
   useEffect(() => {
-    const next = `#${view}`
+    const next =
+      view === 'university'
+        ? universityHash(universityTarget.run, universityTarget.day)
+        : `#${view}`
     if (window.location.hash !== next) {
       window.history.replaceState(null, '', next)
     }
-  }, [view])
+  }, [universityTarget, view])
 
   useEffect(() => {
-    const onHash = () => setView(viewFromHash())
+    const onHash = () => {
+      const state = hashState()
+      setView(state.view)
+      setUniversityTarget({ run: state.run, day: state.day })
+    }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
@@ -114,6 +149,11 @@ export default function App() {
     }
   }, [selected, tokenRevision])
 
+  const openUniversity = useCallback((run: string, day: number | null = null) => {
+    setUniversityTarget({ run, day })
+    setView('university')
+  }, [])
+
   const totals = useMemo(
     () => ({
       total: runs.length,
@@ -140,7 +180,7 @@ export default function App() {
             {view === 'showcase'
               ? 'витрина проекта'
               : view === 'university'
-                ? 'карта кампуса · снимок последнего дня'
+                ? 'карта кампуса · календарь и демо'
                 : view === 'apartment'
                   ? 'ЖК · альтернативная сцена · демо-данные'
                   : loading
@@ -196,8 +236,10 @@ export default function App() {
           <Showcase key={tokenRevision} onOpenRuns={() => setView('runs')} />
         ) : view === 'university' ? (
           <UniversityView
-            key={tokenRevision}
+            key={`${tokenRevision}:${universityTarget.run ?? ''}:${universityTarget.day ?? ''}`}
             tokenRevision={tokenRevision}
+            initialRun={universityTarget.run}
+            initialDay={universityTarget.day}
             onOpenRuns={() => setView('runs')}
           />
         ) : view === 'apartment' ? (
@@ -236,21 +278,22 @@ export default function App() {
               <th className="num">Отказ</th>
               <th>Хеш</th>
               <th className="num">Время, с</th>
+              <th>Действия</th>
             </tr>
           </thead>
           <tbody>
             {runs.length === 0 && (
               <tr>
-                <td colSpan={10} className="empty">
+                <td colSpan={11} className="empty">
                   {loading ? 'Загрузка…' : 'Прогонов пока нет'}
                 </td>
               </tr>
             )}
             {runs.map((run) => (
               <tr
-                key={run.run_number}
-                className={selected === String(run.run_number) ? 'selected' : ''}
-                onClick={() => setSelected(String(run.run_number))}
+                key={run.directory}
+                className={selected === run.directory ? 'selected' : ''}
+                onClick={() => openUniversity(run.directory)}
               >
                 <td className="num">{run.run_number}</td>
                 <td>{run.scenario_name}</td>
@@ -270,6 +313,24 @@ export default function App() {
                   <span className="hash">{run.final_hash}</span>
                 </td>
                 <td className="num">{Number(run.wall_seconds || 0).toFixed(1)}</td>
+                <td className="run-actions">
+                  <button
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      openUniversity(run.directory)
+                    }}
+                  >
+                    Открыть
+                  </button>
+                  <button
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setSelected(run.directory)
+                    }}
+                  >
+                    Детали
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>

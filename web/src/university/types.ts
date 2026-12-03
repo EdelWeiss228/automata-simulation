@@ -46,9 +46,17 @@ export interface ViewerArchetype {
   count: number
 }
 
+export interface ViewerCalendarDay {
+  day: number
+  year: number
+  month: number
+  day_of_month: number
+  weekday_index: number
+}
+
 export interface ViewerState {
   format: string
-  run_number: number
+  run_number: number | null
   scenario_name: string
   days_completed: number
   is_finished: boolean
@@ -70,7 +78,55 @@ export interface ViewerState {
   groups: ViewerGroup[]
   rooms: ViewerRoom[]
   schedules: Record<string, (string | null)[][]>
+  calendar: ViewerCalendarDay[]
+  source: 'run' | 'demo' | 'history'
+  demo: boolean
+  days_total: number
   agents: ViewerAgent[]
+}
+
+export interface SessionInfo {
+  id: string
+  kind: 'demo' | 'history'
+  label: string
+  run_number: number | null
+  scenario_name: string
+  day: number
+  days_total: number
+  demo: boolean
+  date: ViewerDate | null
+  agents_total: number
+  created_unix: number
+  history: boolean
+}
+
+export interface DemoSummary {
+  seed: number
+  start_year: number
+  days: number
+  days_total: number
+  master_chance: number
+  bachelor_total: number
+  master_total: number
+  bachelors: number
+  masters: number
+  agents_total: number
+  bachelor_group_size: number
+  master_group_size: number
+  relation_mode: string
+  emotion_init: string
+  estimated_relation_bytes: number
+  label: string | null
+  warnings: string[]
+  bachelor_counts: { name: string; count: number }[] | null
+  master_counts: { name: string; count: number }[] | null
+  demo: boolean
+}
+
+export interface SessionResponse {
+  session: SessionInfo
+  request?: DemoSummary
+  viewer: ViewerState
 }
 
 export interface ViewerResponse {

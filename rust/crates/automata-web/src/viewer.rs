@@ -10,7 +10,7 @@ use std::path::Path;
 
 use automata_core::{ArchetypeKind, Degree, EmotionAxis, RelationAxis};
 use automata_io::Manifest;
-use automata_university::{AgentStatus, RoomKind, University};
+use automata_university::{AgentStatus, Calendar, RoomKind, University};
 
 use crate::json;
 
@@ -25,14 +25,13 @@ fn safe_name(name: &str) -> bool {
 
 fn load_university(directory: &Path) -> Result<University, String> {
     let manifest_path = directory.join("manifest.txt");
-    let manifest = Manifest::load(&manifest_path)
-        .map_err(|error| format!("manifest: {error}"))?;
+    let manifest = Manifest::load(&manifest_path).map_err(|error| format!("manifest: {error}"))?;
     let snapshot_name = manifest.snapshot_file().unwrap_or("snapshot.bin");
     if !safe_name(snapshot_name) {
         return Err("snapshot file name is not safe".to_string());
     }
-    let bytes = fs::read(directory.join(snapshot_name))
-        .map_err(|error| format!("snapshot: {error}"))?;
+    let bytes =
+        fs::read(directory.join(snapshot_name)).map_err(|error| format!("snapshot: {error}"))?;
     University::from_snapshot(&bytes).map_err(|error| format!("snapshot: {error}"))
 }
 
@@ -114,6 +113,49 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
     let manifest = Manifest::load(&directory.join("manifest.txt"))
         .map_err(|error| format!("manifest: {error}"))?;
     let university = load_university(directory)?;
+    let days_total = manifest
+        .days_total()
+        .unwrap_or_else(|_| university.days_completed());
+    Ok(viewer_json_from_university(
+        &university,
+        manifest.run_number().ok(),
+        manifest.scenario_name().ok(),
+        "run",
+        false,
+        days_total,
+    ))
+}
+
+/// Same payload for an in-memory session (demo or history replay).
+pub fn viewer_json_from_university(
+    university: &University,
+    run_number: Option<u16>,
+    scenario_name: Option<&str>,
+    source: &str,
+    demo: bool,
+    days_total: u32,
+) -> String {
+    format!(
+        "{{\"viewer\":{}}}",
+        viewer_body_from_university(
+            university,
+            run_number,
+            scenario_name,
+            source,
+            demo,
+            days_total
+        )
+    )
+}
+
+pub fn viewer_body_from_university(
+    university: &University,
+    run_number: Option<u16>,
+    scenario_name: Option<&str>,
+    source: &str,
+    demo: bool,
+    days_total: u32,
+) -> String {
     let n = university.len();
 
     let mut bachelor_counts = [0_u32; 9];
@@ -144,7 +186,7 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
         }
     }
 
-    let (weekday, weekday_index) = weekday_key(&university);
+    let (weekday, weekday_index) = weekday_key(university);
     let date_json = match university.date() {
         Some(date) => format!(
             "{{{},{},{}}}",
@@ -189,6 +231,22 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
         })
         .collect();
 
+    let mut calendar = Calendar::new(university.config.start_year);
+    let mut calendar_json = Vec::new();
+    for _ in 0..days_total {
+        let Some(day) = calendar.next_day() else {
+            break;
+        };
+        calendar_json.push(format!(
+            "{{{},{},{},{},{}}}",
+            json::field("day", &(day.day_id + 1).to_string()),
+            json::field("year", &day.date.year.to_string()),
+            json::field("month", &day.date.month.to_string()),
+            json::field("day_of_month", &day.date.day.to_string()),
+            json::field("weekday_index", &day.weekday.index().to_string())
+        ));
+    }
+
     let mut schedules_json = String::from("{");
     let mut first_schedule = true;
     for group in university.schedules.groups() {
@@ -229,11 +287,7 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
         }
         let agent = &university.world.agents[index];
         let (primary_key, primary_localized, primary_value) = match agent.primary_emotion() {
-            Some((axis, value)) => (
-                axis.key(),
-                axis.localized(value),
-                value,
-            ),
+            Some((axis, value)) => (axis.key(), axis.localized(value), value),
             None => ("neutral", "Нейтрально", 0),
         };
         let emotions: Vec<String> = EmotionAxis::ALL
@@ -285,15 +339,19 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
     agents_json.push(']');
 
     let body = format!(
-        "{{{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}}}",
+        "{{{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}}}",
         json::field("format", &json::string("automata-viewer/1")),
-        json::field("run_number", &manifest.run_number().map(|n| n.to_string()).unwrap_or_default()),
+        json::field(
+            "run_number",
+            &run_number
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "null".to_string()),
+        ),
         json::field(
             "scenario_name",
-            &manifest
-                .scenario_name()
-                .map(|name| json::string(&name))
-                .unwrap_or_else(|_| "null".to_string())
+            &scenario_name
+                .map(json::string)
+                .unwrap_or_else(|| "null".to_string())
         ),
         json::field("days_completed", &university.days_completed().to_string()),
         json::field("is_finished", &university.is_finished().to_string()),
@@ -309,7 +367,11 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
         ),
         json::field(
             "is_sunday",
-            &university.weekday().map(|day| day.is_sunday()).unwrap_or(false).to_string()
+            &university
+                .weekday()
+                .map(|day| day.is_sunday())
+                .unwrap_or(false)
+                .to_string()
         ),
         json::field("seed", &university.config.seed.to_string()),
         json::field("start_year", &university.config.start_year.to_string()),
@@ -317,7 +379,7 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
             "master_chance",
             &json::number(f64::from(university.config.master_chance))
         ),
-        json::field("init_mode", &json::string(init_key(&university))),
+        json::field("init_mode", &json::string(init_key(university))),
         json::field("agents_total", &n.to_string()),
         json::field("bachelors", &bachelor_total.to_string()),
         json::field("masters", &master_total.to_string()),
@@ -327,9 +389,13 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
         json::field("groups", &format!("[{}]", groups_json.join(","))),
         json::field("rooms", &format!("[{}]", rooms_json.join(","))),
         json::field("schedules", &schedules_json),
-        json::field("agents", &agents_json)
+        json::field("calendar", &format!("[{}]", calendar_json.join(","))),
+        json::field("agents", &agents_json),
+        json::field("source", &json::string(source)),
+        json::field("demo", &demo.to_string()),
+        json::field("days_total", &days_total.to_string())
     );
-    Ok(format!("{{\"viewer\":{body}}}"))
+    body
 }
 
 /// Undirected nonzero relation edges for the map.  Every pair is returned
@@ -337,6 +403,10 @@ pub fn viewer_json(directory: &Path) -> Result<String, String> {
 /// draw a social graph without rendering both `i -> j` and `j -> i`.
 pub fn graph_json(directory: &Path) -> Result<String, String> {
     let university = load_university(directory)?;
+    Ok(graph_json_from_university(&university))
+}
+
+pub fn graph_json_from_university(university: &University) -> String {
     let n = university.len();
     let mut edges: Vec<(i16, usize, usize, i16, i16, i16)> = Vec::new();
     for from in 0..n {
@@ -392,10 +462,10 @@ pub fn graph_json(directory: &Path) -> Result<String, String> {
         })
         .collect();
 
-    Ok(format!(
+    format!(
         "{{{}}}",
         json::field("edges", &format!("[{}]", edges_json.join(",")))
-    ))
+    )
 }
 
 fn relation_strength(relation: automata_core::Relation) -> i16 {
@@ -409,6 +479,13 @@ fn relation_strength(relation: automata_core::Relation) -> i16 {
 /// Outgoing relations of one stable agent id, sorted by absolute trust.
 pub fn relations_json(directory: &Path, stable_id: u32) -> Result<String, String> {
     let university = load_university(directory)?;
+    relations_json_from_university(&university, stable_id)
+}
+
+pub fn relations_json_from_university(
+    university: &University,
+    stable_id: u32,
+) -> Result<String, String> {
     let n = university.len();
     let from_index = university
         .population
@@ -464,10 +541,7 @@ pub fn relations_json(directory: &Path, stable_id: u32) -> Result<String, String
                 json::field("trust", &trust.to_string()),
                 json::field("affinity", &affinity.to_string()),
                 json::field("utility", &utility.to_string()),
-                json::field(
-                    "archetype",
-                    &json::string(student.archetype.name())
-                ),
+                json::field("archetype", &json::string(student.archetype.name())),
                 json::field(
                     "archetype_localized",
                     &json::string(student.archetype.localized())

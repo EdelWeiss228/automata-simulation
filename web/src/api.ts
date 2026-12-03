@@ -56,13 +56,58 @@ export function withToken(url: string): string {
   return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
 }
 
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init)
+  } catch (error) {
+    // A kept-alive socket can be retired by the server exactly when the
+    // browser reuses it.  One fresh attempt hides that race from the UI.
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    return fetch(path, init)
+  }
+}
+
 export async function api<T>(path: string): Promise<T> {
-  const response = await fetch(path + authQuery(), { cache: 'no-store' })
+  const response = await request(path + authQuery(), { cache: 'no-store' })
+  return parseResponse<T>(response)
+}
+
+export async function post<T>(path: string, body: unknown): Promise<T> {
+  const response = await request(path + authQuery(), {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return parseResponse<T>(response)
+}
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function parseResponse<T>(response: Response): Promise<T> {
   if (response.status === 401) {
-    throw new Error('Нужен токен доступа — введите его в поле справа сверху')
+    throw new ApiError(
+      'Нужен токен доступа — введите его в поле справа сверху',
+      401,
+    )
   }
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`)
+    let message = `HTTP ${response.status}`
+    try {
+      const data = (await response.json()) as { error?: string }
+      if (data.error) message = data.error
+    } catch {
+      // Keep the status-only message for non-JSON failures.
+    }
+    throw new ApiError(message, response.status)
   }
   return response.json() as Promise<T>
 }

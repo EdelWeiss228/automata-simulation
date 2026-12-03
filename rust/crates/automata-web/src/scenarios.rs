@@ -52,14 +52,8 @@ pub fn scenarios_json() -> String {
                     "bachelor_weights",
                     &weights_json(&scenario.bachelor_weights())
                 ),
-                json::field(
-                    "master_weights",
-                    &weights_json(&scenario.master_weights())
-                ),
-                json::field(
-                    "description",
-                    &json::string(&scenario.description())
-                )
+                json::field("master_weights", &weights_json(&scenario.master_weights())),
+                json::field("description", &json::string(&scenario.description()))
             )
         })
         .collect();

@@ -19,15 +19,16 @@ pub use calendar::{
     Calendar, CalendarDay, Date, Semester, TOTAL_DAYS, Weekday, days_in_month, is_leap_year,
 };
 pub use campus::{
-    CORRIDOR_CAPACITY, CORRIDOR_ID, Campus, GYM_CAPACITY, GYM_ID, GYM_SECTIONS, GymSection, Room,
-    RoomKind,
+    CORRIDOR_CAPACITY, CORRIDOR_ID, Campus, CampusCapacities, GYM_CAPACITY, GYM_ID, GYM_SECTIONS,
+    GymSection, Room, RoomKind,
 };
 pub use interaction::{UniversityInteraction, interact_in_room};
 pub use population::{
     BACHELOR_FACULTIES, BACHELOR_GROUP_SIZE, BACHELOR_GROUPS_PER_STREAM, BACHELOR_PER_YEAR,
-    BACHELOR_STREAMS, GroupRegistry, INITIAL_BACHELORS, INITIAL_MASTERS, INITIAL_TOTAL,
-    MASTER_DIRECTIONS, MASTER_GROUP_SIZE, MASTER_YEARS, Population, PopulationConfig,
-    RotationReport, Student, all_group_ids, master_direction_for_faculty, master_group_id,
+    BACHELOR_STREAMS, EmotionInit, GroupRegistry, INITIAL_BACHELORS, INITIAL_MASTERS,
+    INITIAL_TOTAL, MASTER_DIRECTIONS, MASTER_GROUP_SIZE, MASTER_YEARS, Population,
+    PopulationConfig, PopulationSpec, RotationReport, Student, all_group_ids, bachelor_group_count,
+    master_direction_for_faculty, master_group_count, master_group_id,
     parent_faculty_for_direction, year_suffix,
 };
 pub use runtime::{AgentStatus, University, UniversityConfig, UniversityDay};

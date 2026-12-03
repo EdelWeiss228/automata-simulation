@@ -2,21 +2,19 @@ import type { ViewerAgent, ViewerRoom } from './types'
 
 const FACULTIES = ['П', 'Ф', 'Р', 'М', 'Эк']
 
-const PAD = 40
-const LECTURE_W = 240
-const LECTURE_H = 480
-const LECTURE_COLS = 4
-const LECTURE_STEP = 280
-const LECTURE_Y = 40
-const CORRIDOR = { x: PAD, y: 3800, width: 1150, height: 600 }
-const SEMINAR_W = 240
-const SEMINAR_H = 240
-const SEMINAR_COLS = 5
-const SEMINAR_STEP = 280
-const SEMINAR_Y = 4500
-const GYM = { x: PAD, y: 9000, width: 1260, height: 600 }
-const CAMPUS_WIDTH = 1440
-const CAMPUS_HEIGHT = 9640
+const PAD = 24
+const LEFT_W = 58
+const HEADER_H = 58
+const CELL_W = 340
+const CELL_H = 268
+const CELL_GAP_X = 18
+const CELL_GAP_Y = 14
+const LECTURE_H = 148
+const INNER_GAP = 8
+const SEMINAR_H = CELL_H - LECTURE_H - INNER_GAP
+const SEMINAR_W = (CELL_W - INNER_GAP * 2) / 3
+const COMMON_H = 176
+const COMMON_GAP = 14
 
 const NODE_RADIUS = 6
 const ROOM_COLS = 6
@@ -46,6 +44,10 @@ export interface RoomBox {
   subtitle: string
   seats: SeatPoint[]
   desks: DeskRect[]
+  faculty: string
+  yearIndex: number
+  group: number | null
+  shortLabel: string
 }
 
 export interface CampusLayout {
@@ -53,44 +55,49 @@ export interface CampusLayout {
   byId: Map<string, RoomBox>
   width: number
   height: number
-  lectureBlock: { x: number; y: number; width: number; height: number }
-  seminarBlock: { x: number; y: number; width: number; height: number }
+  faculties: string[]
+  years: number[]
   corridorBox: RoomBox | null
   gymBox: RoomBox | null
   gymSections: SeatPoint[][]
+  commonBlock: { x: number; y: number; width: number; height: number }
 }
 
-function roomOrder(room: ViewerRoom): number[] {
-  const lecture = /^Aud_(.+)_(\d{2})_L$/.exec(room.id)
+interface RoomIdentity {
+  faculty: string
+  suffix: number
+  group: number | null
+}
+
+function parseRoom(id: string): RoomIdentity | null {
+  const lecture = /^Aud_(.+)_(\d{2})_L$/.exec(id)
   if (lecture) {
-    const faculty = FACULTIES.indexOf(lecture[1])
-    return [faculty < 0 ? 98 : faculty, -Number(lecture[2]), 0]
+    return {
+      faculty: lecture[1],
+      suffix: Number(lecture[2]),
+      group: null,
+    }
   }
-  const seminar = /^Aud_(.+)_(\d{2})_(\d)_S$/.exec(room.id)
+  const seminar = /^Aud_(.+)_(\d{2})_(\d)_S$/.exec(id)
   if (seminar) {
-    const faculty = FACULTIES.indexOf(seminar[1])
-    return [faculty < 0 ? 98 : faculty, -Number(seminar[2]), Number(seminar[3])]
+    return {
+      faculty: seminar[1],
+      suffix: Number(seminar[2]),
+      group: Number(seminar[3]),
+    }
   }
-  return [99, 99, 99]
-}
-
-function compareRooms(left: ViewerRoom, right: ViewerRoom): number {
-  const a = roomOrder(left)
-  const b = roomOrder(right)
-  for (let index = 0; index < a.length; index += 1) {
-    if (a[index] !== b[index]) return a[index] - b[index]
-  }
-  return left.id.localeCompare(right.id)
+  return null
 }
 
 export function roomLabel(id: string): string {
   if (id === 'CORRIDOR') return 'ХОЛЛ · коридор'
   if (id === 'GYM') return 'СПОРТЗАЛ'
-  const lecture = /^Aud_(.+)_(\d{2})_L$/.exec(id)
-  if (lecture) return `${lecture[1]}-${lecture[2]} · лекция`
-  const seminar = /^Aud_(.+)_(\d{2})_(\d)_S$/.exec(id)
-  if (seminar) return `${seminar[1]}-${seminar[2]}-${seminar[3]} · семинар`
-  return id
+  const identity = parseRoom(id)
+  if (!identity) return id
+  if (id.endsWith('_L')) {
+    return `${identity.faculty}-${identity.suffix} · лекция`
+  }
+  return `${identity.faculty}-${identity.suffix}-${identity.group} · семинар`
 }
 
 export function roomSubtitle(room: ViewerRoom): string {
@@ -132,10 +139,10 @@ function makeSeats(
   height: number,
 ): SeatPoint[] {
   const wide = kind === 'Corridor' || kind === 'Gym'
-  const cols = wide ? GYM_COLS : 6
+  const cols = wide ? GYM_COLS : ROOM_COLS
   const rows = Math.max(1, Math.ceil(capacity / cols))
-  const marginX = 35
-  const marginY = 45
+  const marginX = wide ? 24 : 26
+  const marginY = wide ? 32 : 36
   const stepX = cols > 1 ? (width - 2 * marginX) / (cols - 1) : 0
   const stepY = rows > 1 ? (height - 2 * marginY) / (rows - 1) : 0
   const seats: SeatPoint[] = []
@@ -166,8 +173,6 @@ function makeDesks(
     const seat = seats[index]
     desks.push({
       x: seat.x - 6,
-      // The desk sits between the student and the front of the room, so the
-      // dot is drawn just below it instead of hovering in front of the desk.
       y: seat.y - 15,
       width: stepX + 12,
       height: 8,
@@ -182,8 +187,12 @@ function makeBox(
   y: number,
   width: number,
   height: number,
+  identity: RoomIdentity | null,
+  yearIndex: number,
 ): RoomBox {
   const seats = makeSeats(room.id, room.kind, room.capacity, x, y, width, height)
+  const faculty = identity?.faculty ?? ''
+  const group = identity?.group ?? null
   return {
     room,
     x,
@@ -194,55 +203,128 @@ function makeBox(
     subtitle: roomSubtitle(room),
     seats,
     desks: makeDesks(room, seats, width),
+    faculty,
+    yearIndex,
+    group,
+    shortLabel:
+      room.kind === 'Lecture'
+        ? 'ЛЕКЦИЯ'
+        : room.kind === 'Seminar'
+          ? `СЕМИНАР ${group ?? ''}`.trim()
+          : room.kind === 'Gym'
+            ? 'СПОРТЗАЛ'
+            : 'ХОЛЛ',
   }
 }
 
 export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
-  const lectures = rooms.filter((room) => room.kind === 'Lecture').sort(compareRooms)
-  const seminars = rooms.filter((room) => room.kind === 'Seminar').sort(compareRooms)
+  const lectures = rooms.filter((room) => room.kind === 'Lecture')
+  const seminars = rooms.filter((room) => room.kind === 'Seminar')
   const corridor = rooms.find((room) => room.kind === 'Corridor') ?? null
   const gym = rooms.find((room) => room.kind === 'Gym') ?? null
 
+  const faculties = FACULTIES.filter((faculty) =>
+    [...lectures, ...seminars].some(
+      (room) => parseRoom(room.id)?.faculty === faculty,
+    ),
+  )
+  const suffixes = [
+    ...new Set(
+      [...lectures, ...seminars]
+        .map((room) => parseRoom(room.id)?.suffix)
+        .filter((suffix): suffix is number => suffix !== undefined),
+    ),
+  ].sort((left, right) => right - left)
+  const yearOf = new Map(suffixes.map((suffix, index) => [suffix, index + 1]))
+
+  const gridX = PAD + LEFT_W
+  const gridY = PAD + HEADER_H
   const boxes: RoomBox[] = []
-  lectures.forEach((room, index) => {
-    boxes.push(
-      makeBox(
-        room,
-        PAD + (index % LECTURE_COLS) * LECTURE_STEP,
-        LECTURE_Y + Math.floor(index / LECTURE_COLS) * (LECTURE_H + PAD),
-        LECTURE_W,
-        LECTURE_H,
-      ),
-    )
+
+  faculties.forEach((faculty, facultyIndex) => {
+    suffixes.forEach((suffix, yearIndex) => {
+      const cellX = gridX + facultyIndex * (CELL_W + CELL_GAP_X)
+      const cellY = gridY + yearIndex * (CELL_H + CELL_GAP_Y)
+      const year = yearOf.get(suffix) ?? yearIndex + 1
+
+      const lecture = lectures.find((room) => {
+        const identity = parseRoom(room.id)
+        return identity?.faculty === faculty && identity.suffix === suffix
+      })
+      if (lecture) {
+        boxes.push(
+          makeBox(
+            lecture,
+            cellX,
+            cellY,
+            CELL_W,
+            LECTURE_H,
+            parseRoom(lecture.id),
+            year,
+          ),
+        )
+      }
+
+      const cellSeminars = seminars
+        .filter((room) => {
+          const identity = parseRoom(room.id)
+          return identity?.faculty === faculty && identity.suffix === suffix
+        })
+        .sort((left, right) => {
+          const a = parseRoom(left.id)?.group ?? 0
+          const b = parseRoom(right.id)?.group ?? 0
+          return a - b
+        })
+      cellSeminars.forEach((room, index) => {
+        boxes.push(
+          makeBox(
+            room,
+            cellX + index * (SEMINAR_W + INNER_GAP),
+            cellY + LECTURE_H + INNER_GAP,
+            SEMINAR_W,
+            SEMINAR_H,
+            parseRoom(room.id),
+            year,
+          ),
+        )
+      })
+    })
   })
+
+  const gridWidth =
+    faculties.length * CELL_W + Math.max(0, faculties.length - 1) * CELL_GAP_X
+  const gridHeight =
+    suffixes.length * CELL_H + Math.max(0, suffixes.length - 1) * CELL_GAP_Y
+  const commonY = gridY + gridHeight + 16
+  const commonWidth = gridWidth
 
   let corridorBox: RoomBox | null = null
   if (corridor) {
+    const width = commonWidth * 0.58
     corridorBox = makeBox(
       corridor,
-      CORRIDOR.x,
-      CORRIDOR.y,
-      CORRIDOR.width,
-      CORRIDOR.height,
+      gridX,
+      commonY,
+      width,
+      COMMON_H,
+      null,
+      0,
     )
     boxes.push(corridorBox)
   }
 
-  seminars.forEach((room, index) => {
-    boxes.push(
-      makeBox(
-        room,
-        PAD + (index % SEMINAR_COLS) * SEMINAR_STEP,
-        SEMINAR_Y + Math.floor(index / SEMINAR_COLS) * (SEMINAR_H + PAD),
-        SEMINAR_W,
-        SEMINAR_H,
-      ),
-    )
-  })
-
   let gymBox: RoomBox | null = null
   if (gym) {
-    gymBox = makeBox(gym, GYM.x, GYM.y, GYM.width, GYM.height)
+    const width = commonWidth * 0.42 - COMMON_GAP
+    gymBox = makeBox(
+      gym,
+      gridX + commonWidth * 0.58 + COMMON_GAP,
+      commonY,
+      width,
+      COMMON_H,
+      null,
+      0,
+    )
     boxes.push(gymBox)
   }
 
@@ -253,33 +335,25 @@ export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
     })
   }
 
-  const lectureRows = Math.ceil(lectures.length / LECTURE_COLS)
-  const seminarRows = Math.ceil(seminars.length / SEMINAR_COLS)
-  const lectureBlockHeight =
-    lectureRows * LECTURE_H + Math.max(0, lectureRows - 1) * PAD
-  const seminarBlockHeight =
-    seminarRows * SEMINAR_H + Math.max(0, seminarRows - 1) * PAD
+  const width = gridX + gridWidth + PAD
+  const height = commonY + COMMON_H + PAD
 
   return {
     boxes,
     byId: new Map(boxes.map((box) => [box.room.id, box])),
-    width: CAMPUS_WIDTH,
-    height: CAMPUS_HEIGHT,
-    lectureBlock: {
-      x: PAD,
-      y: LECTURE_Y,
-      width: LECTURE_COLS * LECTURE_STEP - PAD,
-      height: lectureBlockHeight,
-    },
-    seminarBlock: {
-      x: PAD,
-      y: SEMINAR_Y,
-      width: SEMINAR_COLS * SEMINAR_STEP - PAD,
-      height: seminarBlockHeight,
-    },
+    width,
+    height,
+    faculties,
+    years: suffixes.map((_, index) => index + 1),
     corridorBox,
     gymBox,
     gymSections,
+    commonBlock: {
+      x: gridX,
+      y: commonY,
+      width: commonWidth,
+      height: COMMON_H,
+    },
   }
 }
 

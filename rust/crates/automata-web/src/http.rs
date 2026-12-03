@@ -1,13 +1,15 @@
 //! Small HTTP/1.1 request parser and response writer.
 //!
-//! The server only needs `GET`, so the parser intentionally ignores bodies
-//! and keep-alive semantics: every response closes the connection.
+//! The server mostly serves `GET`, but demo/session routes accept small JSON
+//! bodies.  Keep-alive is handled by the caller; this module parses exactly
+//! one request at a time.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
@@ -15,6 +17,7 @@ pub struct Request {
     pub path: String,
     pub query: Option<String>,
     pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
 impl Request {
@@ -90,7 +93,7 @@ impl Response {
         write!(stream, "Content-Length: {}\r\n", self.body.len())?;
         if keep_alive {
             write!(stream, "Connection: keep-alive\r\n")?;
-            write!(stream, "Keep-Alive: timeout=10\r\n")?;
+            write!(stream, "Keep-Alive: timeout=60\r\n")?;
         } else {
             write!(stream, "Connection: close\r\n")?;
         }
@@ -113,38 +116,64 @@ impl Response {
 
 pub fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
+        .set_read_timeout(Some(Duration::from_secs(60)))
         .map_err(|error| error.to_string())?;
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 1024];
     loop {
-        let read = stream.read(&mut chunk).map_err(|error| match error.kind() {
-            // A browser may open a speculative connection and leave it idle.
-            // Writing a response into that socket later poisons a request the
-            // browser has already queued on it, so signal "close silently".
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "idle".to_string(),
-            _ => error.to_string(),
-        })?;
+        let read = stream
+            .read(&mut chunk)
+            .map_err(|error| match error.kind() {
+                // A browser may open a speculative connection and leave it idle.
+                // Writing a response into that socket later poisons a request the
+                // browser has already queued on it, so signal "close silently".
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "idle".to_string(),
+                _ => error.to_string(),
+            })?;
         if read == 0 {
             return Err("connection closed before the request head".to_string());
         }
         buffer.extend_from_slice(&chunk[..read]);
-        if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
+        if let Some(header_end) = header_end(&buffer) {
+            let head = parse_request(&buffer[..header_end])?;
+            let content_length = head
+                .header("content-length")
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0);
+            if content_length > MAX_BODY_BYTES {
+                return Err("request body is too large".to_string());
+            }
+            while buffer.len() < header_end + content_length {
+                let read = stream.read(&mut chunk).map_err(|error| error.to_string())?;
+                if read == 0 {
+                    return Err("connection closed before the request body".to_string());
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+            }
+            return parse_request(&buffer[..header_end + content_length]);
         }
         if buffer.len() > MAX_REQUEST_BYTES {
             return Err("request head is too large".to_string());
         }
     }
-    parse_request(&buffer)
+}
+
+fn header_end(buffer: &[u8]) -> Option<usize> {
+    buffer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|position| position + 4)
 }
 
 pub fn parse_request(bytes: &[u8]) -> Result<Request, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "request is not UTF-8".to_string())?;
-    let head = text
-        .split_once("\r\n\r\n")
-        .map(|(head, _)| head)
-        .unwrap_or(text);
+    let (head, body) = match text.split_once("\r\n\r\n") {
+        Some((head, body)) => (head, body.as_bytes().to_vec()),
+        None => (text, Vec::new()),
+    };
+    if body.len() > MAX_BODY_BYTES {
+        return Err("request body is too large".to_string());
+    }
     let mut lines = head.split("\r\n");
     let request_line = lines.next().ok_or_else(|| "empty request".to_string())?;
     let mut parts = request_line.split_whitespace();
@@ -189,6 +218,7 @@ pub fn parse_request(bytes: &[u8]) -> Result<Request, String> {
         path,
         query,
         headers,
+        body,
     })
 }
 
@@ -228,6 +258,8 @@ fn reason_phrase(status: u16) -> &'static str {
         401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
+        422 => "Unprocessable Entity",
         500 => "Internal Server Error",
         501 => "Not Implemented",
         _ => "Unknown",
@@ -248,6 +280,16 @@ mod tests {
         assert_eq!(request.path, "/api/runs");
         assert_eq!(request.query_param("token").as_deref(), Some("abc"));
         assert_eq!(request.header("authorization"), Some("Bearer x"));
+        assert!(request.body.is_empty());
+    }
+
+    #[test]
+    fn parses_a_post_body() {
+        let request =
+            parse_request(b"POST /api/demo HTTP/1.1\r\nContent-Length: 7\r\n\r\n{\"a\":1}")
+                .expect("request");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.body, b"{\"a\":1}");
     }
 
     #[test]

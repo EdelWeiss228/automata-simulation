@@ -4,13 +4,18 @@ use std::fs;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use automata_io::HistoryIndex;
+
+use crate::demo;
 use crate::http::{Request, Response, read_request};
 use crate::json;
 use crate::runs::{self, find_run, url_segment};
 use crate::scenarios;
+use crate::sessions::SessionStore;
 use crate::viewer;
 
 pub const SERVICE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -19,9 +24,11 @@ pub const SERVICE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct WebConfig {
     pub bind: String,
     pub data_dir: PathBuf,
+    pub history_dir: PathBuf,
     pub plots_dir: PathBuf,
     pub web_dir: PathBuf,
     pub token: Option<String>,
+    pub sessions: Arc<Mutex<SessionStore>>,
 }
 
 impl Default for WebConfig {
@@ -29,9 +36,11 @@ impl Default for WebConfig {
         Self {
             bind: "127.0.0.1:8080".to_string(),
             data_dir: PathBuf::from("data/v3"),
+            history_dir: PathBuf::from("data/v3-history"),
             plots_dir: PathBuf::from("data/plots"),
             web_dir: PathBuf::from("web/dist"),
             token: None,
+            sessions: Arc::new(Mutex::new(SessionStore::default())),
         }
     }
 }
@@ -44,6 +53,9 @@ impl WebConfig {
         }
         if let Ok(value) = std::env::var("AUTOMATA_DATA_DIR") {
             config.data_dir = PathBuf::from(value);
+        }
+        if let Ok(value) = std::env::var("AUTOMATA_HISTORY_DIR") {
+            config.history_dir = PathBuf::from(value);
         }
         if let Ok(value) = std::env::var("AUTOMATA_PLOTS_DIR") {
             config.plots_dir = PathBuf::from(value);
@@ -120,7 +132,12 @@ pub fn handle_connection(mut stream: TcpStream, config: &WebConfig) {
             return;
         }
 
-        let keep_alive = wants_keep_alive(&request);
+        // Close stateful POST responses.  The browser cannot safely retry a
+        // POST when the idle reaper retires a kept-alive socket at the same
+        // moment it is reused, and Chrome surfaces that race as
+        // ERR_SOCKET_NOT_CONNECTED.  GET responses stay persistent because
+        // they are idempotent and can be retried transparently.
+        let keep_alive = wants_keep_alive(&request) && request.method == "GET";
         let response = route(config, &request);
         let written = if keep_alive {
             response.write_keep_alive(&mut stream)
@@ -144,18 +161,29 @@ fn wants_keep_alive(request: &Request) -> bool {
 }
 
 pub fn route(config: &WebConfig, request: &Request) -> Response {
+    let path = request.path.as_str();
+
+    if request.method == "POST" {
+        if path == "/api/demo/preview" {
+            return demo_preview(request);
+        }
+        if path == "/api/demo" {
+            return demo_create(config, request);
+        }
+        if let Some(rest) = path.strip_prefix("/api/sessions/") {
+            return session_post(config, rest, request);
+        }
+        if let Some(rest) = path.strip_prefix("/api/runs/")
+            && let Some(key) = rest.strip_suffix("/session")
+        {
+            return history_create(config, key, request);
+        }
+        return method_not_allowed();
+    }
     if request.method != "GET" {
-        return Response::json(
-            405,
-            format!(
-                "{{{}}}",
-                json::field("error", &json::string("only GET is supported"))
-            ),
-        )
-        .with_header("Allow", "GET");
+        return method_not_allowed();
     }
 
-    let path = request.path.as_str();
     if path == "/api/health" {
         return Response::json(
             200,
@@ -173,6 +201,12 @@ pub fn route(config: &WebConfig, request: &Request) -> Response {
     if path == "/api/scenarios" {
         return Response::json(200, scenarios::scenarios_json());
     }
+    if path == "/api/sessions" {
+        return sessions_list(config);
+    }
+    if let Some(rest) = path.strip_prefix("/api/sessions/") {
+        return session_get(config, rest);
+    }
     if let Some(rest) = path.strip_prefix("/api/runs/") {
         return run_route(config, rest);
     }
@@ -183,6 +217,200 @@ pub fn route(config: &WebConfig, request: &Request) -> Response {
         return plots_route(config, rest);
     }
     static_route(config, path)
+}
+
+fn method_not_allowed() -> Response {
+    Response::json(
+        405,
+        format!(
+            "{{{}}}",
+            json::field("error", &json::string("method is not supported"))
+        ),
+    )
+    .with_header("Allow", "GET, POST")
+}
+
+fn error_json(status: u16, message: &str) -> Response {
+    Response::json(
+        status,
+        format!("{{{}}}", json::field("error", &json::string(message))),
+    )
+}
+
+fn demo_preview(request: &Request) -> Response {
+    match demo::parse_request(&request.body) {
+        Ok(demo) => Response::json(200, demo.summary_json()),
+        Err(error) => error_json(400, &error),
+    }
+}
+
+fn demo_create(config: &WebConfig, request: &Request) -> Response {
+    let demo = match demo::parse_request(&request.body) {
+        Ok(demo) => demo,
+        Err(error) => return error_json(400, &error),
+    };
+    let mut store = match config.sessions.lock() {
+        Ok(store) => store,
+        Err(_) => return error_json(500, "session store is poisoned"),
+    };
+    let id = match store.create_demo(&demo) {
+        Ok(id) => id,
+        Err(error) => return error_json(500, &error),
+    };
+    let Some(session) = store.get(&id) else {
+        return error_json(500, "session disappeared");
+    };
+    Response::json(
+        200,
+        format!(
+            "{{{},{},\"viewer\":{}}}",
+            json::field("session", &session.to_json()),
+            json::field("request", &demo.summary_json()),
+            session.viewer_body()
+        ),
+    )
+}
+
+fn history_create(config: &WebConfig, key: &str, request: &Request) -> Response {
+    let key = crate::http::percent_decode(key);
+    let Some((directory, _)) = find_run(&config.data_dir, &key) else {
+        return not_found("run not found");
+    };
+    let day = if request.body.is_empty() {
+        None
+    } else {
+        match crate::json::Value::parse(std::str::from_utf8(&request.body).unwrap_or_default()) {
+            Ok(value) => value
+                .get("day")
+                .and_then(crate::json::Value::as_u64)
+                .map(|day| day as u32),
+            Err(error) => return error_json(400, &error),
+        }
+    };
+    let Some(name) = directory.file_name() else {
+        return not_found("run directory is not named");
+    };
+    let history_dir = config.history_dir.join(name);
+    if !history_dir.join(automata_io::HISTORY_FILE).is_file() {
+        return error_json(
+            409,
+            "history is not collected for this run; run `automata-cli history`",
+        );
+    }
+    let mut store = match config.sessions.lock() {
+        Ok(store) => store,
+        Err(_) => return error_json(500, "session store is poisoned"),
+    };
+    let id = match store.create_history(&directory, &history_dir, day) {
+        Ok(id) => id,
+        Err(error) => return error_json(500, &error),
+    };
+    let Some(session) = store.get(&id) else {
+        return error_json(500, "session disappeared");
+    };
+    Response::json(
+        200,
+        format!(
+            "{{{},\"viewer\":{}}}",
+            json::field("session", &session.to_json()),
+            session.viewer_body()
+        ),
+    )
+}
+
+fn sessions_list(config: &WebConfig) -> Response {
+    match config.sessions.lock() {
+        Ok(store) => Response::json(200, store.list_json()),
+        Err(_) => error_json(500, "session store is poisoned"),
+    }
+}
+
+fn session_get(config: &WebConfig, rest: &str) -> Response {
+    let (id, suffix) = match rest.split_once('/') {
+        Some((id, suffix)) => (id, Some(suffix)),
+        None => (rest, None),
+    };
+    let id = crate::http::percent_decode(id);
+    let store = match config.sessions.lock() {
+        Ok(store) => store,
+        Err(_) => return error_json(500, "session store is poisoned"),
+    };
+    let Some(session) = store.get(&id) else {
+        return not_found("session not found");
+    };
+    match suffix {
+        None => Response::json(200, session.to_json()),
+        Some("viewer") => Response::json(200, session.viewer_json()),
+        Some("graph") => Response::json(200, session.graph_json()),
+        Some(rest) => {
+            if let Some(stable) = rest.strip_prefix("relations/") {
+                let stable = crate::http::percent_decode(stable);
+                return match stable.parse::<u32>() {
+                    Ok(stable_id) => match session.relations_json(stable_id) {
+                        Ok(body) => Response::json(200, body),
+                        Err(error) => not_found(&error),
+                    },
+                    Err(_) => not_found("agent not found"),
+                };
+            }
+            not_found("unknown session resource")
+        }
+    }
+}
+
+fn session_post(config: &WebConfig, rest: &str, request: &Request) -> Response {
+    let (id, suffix) = match rest.split_once('/') {
+        Some((id, suffix)) => (id, Some(suffix)),
+        None => (rest, None),
+    };
+    if suffix != Some("step") {
+        return not_found("unknown session action");
+    }
+    let id = crate::http::percent_decode(id);
+    let mut store = match config.sessions.lock() {
+        Ok(store) => store,
+        Err(_) => return error_json(500, "session store is poisoned"),
+    };
+    let Some(session) = store.get_mut(&id) else {
+        return not_found("session not found");
+    };
+    let mut target = None;
+    if !request.body.is_empty() {
+        let value =
+            match crate::json::Value::parse(std::str::from_utf8(&request.body).unwrap_or_default())
+            {
+                Ok(value) => value,
+                Err(error) => return error_json(400, &error),
+            };
+        if let Some(day) = value.get("day").and_then(crate::json::Value::as_u64) {
+            target = Some(day as u32);
+        } else if let Some(direction) = value.get("direction").and_then(crate::json::Value::as_str)
+        {
+            let current = session.day();
+            target = Some(match direction {
+                "prev" | "back" | "previous" => current.saturating_sub(1),
+                "next" | "forward" => (current + 1).min(session.days_total),
+                other => return error_json(400, &format!("unknown direction `{other}`")),
+            });
+        } else if let Some(days) = value.get("days").and_then(crate::json::Value::as_f64) {
+            let current = i64::from(session.day());
+            target = Some(
+                (current + days.round() as i64).clamp(0, i64::from(session.days_total)) as u32,
+            );
+        }
+    }
+    let target = target.unwrap_or_else(|| (session.day() + 1).min(session.days_total));
+    if let Err(error) = session.seek(target) {
+        return error_json(500, &error);
+    }
+    Response::json(
+        200,
+        format!(
+            "{{{},\"viewer\":{}}}",
+            json::field("session", &session.to_json()),
+            session.viewer_body()
+        ),
+    )
 }
 
 fn run_route(config: &WebConfig, rest: &str) -> Response {
@@ -204,6 +432,26 @@ fn run_route(config: &WebConfig, rest: &str) -> Response {
             ),
         ),
         Some("reports") => Response::json(200, runs::reports_json(&directory, &summary)),
+        Some("history") => {
+            let Some(name) = directory.file_name() else {
+                return not_found("run directory is not named");
+            };
+            let path = config
+                .history_dir
+                .join(name)
+                .join(automata_io::HISTORY_FILE);
+            match HistoryIndex::open(&path) {
+                Ok(index) => Response::json(200, index.meta.to_json()),
+                Err(_) => Response::json(
+                    200,
+                    format!(
+                        "{{{},{}}}",
+                        json::field("available", "false"),
+                        json::field("run", &summary.to_json())
+                    ),
+                ),
+            }
+        }
         Some("viewer") => match viewer::viewer_json(&directory) {
             Ok(body) => Response::json(200, body),
             Err(_) => not_found("viewer state is not available"),
@@ -440,6 +688,7 @@ mod tests {
             path: path.to_string(),
             query: None,
             headers: Vec::new(),
+            body: Vec::new(),
         }
     }
 
@@ -490,6 +739,122 @@ mod tests {
         );
         assert_eq!(file.status, 200);
         assert_eq!(file.body, b"# report");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn demo_session_can_step_and_seek() {
+        let (config, root) = config_with_run();
+        let mut create = request("POST", "/api/demo");
+        create.body = br#"{"total_bac":100,"total_mag":20,"days":4,"seed":7}"#.to_vec();
+        let created = route(&config, &create);
+        assert_eq!(created.status, 200);
+        let body = String::from_utf8_lossy(&created.body);
+        crate::json::Value::parse(&body).expect("demo response must be valid JSON");
+        assert!(body.contains("\"kind\":\"demo\""));
+        assert!(body.contains("\"run_number\":null"));
+        assert!(body.contains("\"viewer\""));
+        assert!(body.contains("\"agents_total\":144"));
+        let id = body
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("session id")
+            .to_string();
+
+        let viewer = route(
+            &config,
+            &request("GET", &format!("/api/sessions/{id}/viewer")),
+        );
+        assert_eq!(viewer.status, 200);
+        assert!(String::from_utf8_lossy(&viewer.body).contains("\"demo\":true"));
+
+        let mut step = request("POST", &format!("/api/sessions/{id}/step"));
+        step.body = br#"{"days":2}"#.to_vec();
+        let stepped = route(&config, &step);
+        assert_eq!(stepped.status, 200);
+        assert!(String::from_utf8_lossy(&stepped.body).contains("\"day\":2"));
+
+        let mut back = request("POST", &format!("/api/sessions/{id}/step"));
+        back.body = br#"{"direction":"prev"}"#.to_vec();
+        let backed = route(&config, &back);
+        assert_eq!(backed.status, 200);
+        assert!(String::from_utf8_lossy(&backed.body).contains("\"day\":1"));
+
+        let mut jump = request("POST", &format!("/api/sessions/{id}/step"));
+        jump.body = br#"{"day":4}"#.to_vec();
+        let jumped = route(&config, &jump);
+        assert_eq!(jumped.status, 200);
+        assert!(String::from_utf8_lossy(&jumped.body).contains("\"day\":4"));
+
+        // Demo mode must not create files in the data directory.
+        let entries: Vec<_> = fs::read_dir(&root).unwrap().collect();
+        assert_eq!(entries.len(), 1, "demo wrote into data/v3");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn history_session_reads_exact_days() {
+        let root = temporary_directory("history");
+        let data = root.join("v3");
+        let history = root.join("v3-history");
+        let directory = data.join("Run55_Erudition_EMPTY");
+        fs::create_dir_all(&directory).unwrap();
+        let scenario = automata_io::Scenario::from_number(55, 7).unwrap();
+        let mut university =
+            automata_university::University::new(automata_university::UniversityConfig {
+                seed: 7,
+                parallelism: 1,
+                init_mode: automata_io::RelationMode::Empty.init_mode(),
+                bachelor_weights: scenario.bachelor_weights(),
+                master_weights: scenario.master_weights(),
+                ..automata_university::UniversityConfig::default()
+            });
+        for _ in 0..4 {
+            university.step_day().unwrap();
+        }
+        let mut manifest = automata_io::Manifest::new(&scenario, 2024, 1, 0.3, 4);
+        manifest.set_status(automata_io::RunStatus::Completed);
+        manifest.set_state_hash(university.state_hash());
+        manifest.save(&directory.join("manifest.txt")).unwrap();
+        fs::write(directory.join("snapshot.bin"), university.to_snapshot()).unwrap();
+        automata_io::build_history(&directory, &history.join("Run55_Erudition_EMPTY"), 2).unwrap();
+
+        let config = WebConfig {
+            data_dir: data,
+            history_dir: history,
+            ..WebConfig::default()
+        };
+        let meta = route(&config, &request("GET", "/api/runs/55/history"));
+        assert_eq!(meta.status, 200);
+        assert!(String::from_utf8_lossy(&meta.body).contains("\"available\":true"));
+
+        let mut create = request("POST", "/api/runs/55/session");
+        create.body = br#"{"day":3}"#.to_vec();
+        let created = route(&config, &create);
+        assert_eq!(created.status, 200);
+        let body = String::from_utf8_lossy(&created.body);
+        assert!(body.contains("\"kind\":\"history\""));
+        assert!(body.contains("\"day\":3"));
+        let id = body
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("session id")
+            .to_string();
+
+        let mut back = request("POST", &format!("/api/sessions/{id}/step"));
+        back.body = br#"{"direction":"prev"}"#.to_vec();
+        let backed = route(&config, &back);
+        assert_eq!(backed.status, 200);
+        assert!(String::from_utf8_lossy(&backed.body).contains("\"day\":2"));
+
+        let mut forward = request("POST", &format!("/api/sessions/{id}/step"));
+        forward.body = br#"{"day":4}"#.to_vec();
+        let forwarded = route(&config, &forward);
+        assert_eq!(forwarded.status, 200);
+        assert!(String::from_utf8_lossy(&forwarded.body).contains("\"day\":4"));
 
         fs::remove_dir_all(&root).unwrap();
     }

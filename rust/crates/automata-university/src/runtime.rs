@@ -18,7 +18,7 @@ pub use snapshot::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION, SnapshotError};
 use crate::calendar::{Calendar, CalendarDay, Date, TOTAL_DAYS, Weekday};
 use crate::campus::{CORRIDOR_ID, Campus, GYM_ID, GymSection, Room};
 use crate::interaction::{UniversityInteraction, interact_in_room};
-use crate::population::{Population, PopulationConfig, RotationReport, Student};
+use crate::population::{Population, PopulationConfig, PopulationSpec, RotationReport, Student};
 use crate::schedule::{DAY_SLOTS, DaySlot, ScheduleBook};
 use crate::seating::{SeatMap, seat_students};
 
@@ -119,17 +119,27 @@ pub struct University {
 
 impl University {
     pub fn new(config: UniversityConfig) -> Self {
-        let population = Population::new(PopulationConfig {
-            start_year: config.start_year,
-            seed: config.seed ^ POPULATION_STREAM,
-            master_chance: config.master_chance,
-            bachelor_weights: config.bachelor_weights,
-            master_weights: config.master_weights,
-            ..PopulationConfig::default()
-        });
+        Self::with_population_spec(config, PopulationSpec::default())
+    }
+
+    /// Builds a university with an explicit population spec.  Used by the
+    /// in-memory demo mode; logged runs keep the fixed 1500/120 roster.
+    pub fn with_population_spec(config: UniversityConfig, spec: PopulationSpec) -> Self {
+        let capacities = spec.campus_capacities();
+        let population = Population::with_spec(
+            PopulationConfig {
+                start_year: config.start_year,
+                seed: config.seed ^ POPULATION_STREAM,
+                master_chance: config.master_chance,
+                bachelor_weights: config.bachelor_weights,
+                master_weights: config.master_weights,
+                ..PopulationConfig::default()
+            },
+            spec,
+        );
 
         let mut rng = DeterministicRng::new(config.seed ^ UNIVERSITY_STREAM);
-        let campus = Campus::new(config.start_year);
+        let campus = Campus::with_capacities(config.start_year, capacities);
         let mut schedules = ScheduleBook::new();
         schedules.generate_initial(&campus, config.start_year, &mut rng);
 
@@ -714,6 +724,38 @@ mod tests {
         assert_eq!(left.state_hash(), right.state_hash());
         assert_eq!(left.rng.state(), right.rng.state());
         assert_eq!(left.population.rng_state(), right.population.rng_state());
+    }
+
+    #[test]
+    fn demo_population_scales_campus_and_round_trips() {
+        let spec = PopulationSpec {
+            bachelor_total: 2_500,
+            master_total: 240,
+            emotion_init: crate::population::EmotionInit::Uniform { min: -5, max: 5 },
+            ..PopulationSpec::default()
+        };
+        let mut university = University::with_population_spec(UniversityConfig::default(), spec);
+        assert_eq!(university.len(), 2_760);
+        assert_eq!(university.population.bachelor_group_size(), 42);
+        assert_eq!(university.population.master_group_size(), 20);
+        assert_eq!(
+            university.campus.capacities(),
+            crate::campus::CampusCapacities {
+                lecture: 126,
+                seminar: 42,
+                corridor: 2_760,
+                gym: 2_760,
+            }
+        );
+
+        let day = university.step_day().expect("sunday");
+        assert!(day.is_sunday);
+        let bytes = university.to_snapshot();
+        let restored = University::from_snapshot(&bytes).expect("demo snapshot");
+        assert_eq!(restored.state_hash(), university.state_hash());
+        assert_eq!(restored.population.bachelor_group_size(), 42);
+        assert_eq!(restored.population.master_group_size(), 20);
+        assert_eq!(restored.campus.capacities(), university.campus.capacities());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -7,8 +7,8 @@ use automata_core::{
     AgentSpec, ArchetypeKind, Context, Degree, InitMode, Outcome, RunReport, World, WorldConfig,
 };
 use automata_io::{
-    BatchOptions, ClickHouseConfig, RunOptions, Scenario, run as run_scenario_io,
-    run_batch as run_batch_io,
+    BatchOptions, ClickHouseConfig, HistoryError, RunOptions, Scenario, build_history,
+    run as run_scenario_io, run_batch as run_batch_io,
 };
 use automata_university::{University, UniversityConfig};
 
@@ -18,6 +18,7 @@ enum Command {
     University,
     Run,
     Batch,
+    History,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,12 +44,14 @@ struct Options {
     master_chance: f32,
     run_number: Option<u16>,
     output_dir: Option<PathBuf>,
+    history_dir: Option<PathBuf>,
     run_numbers: Option<Vec<u16>>,
     snapshot_in: Option<PathBuf>,
     snapshot_out: Option<PathBuf>,
     clickhouse: bool,
     clickhouse_required: bool,
     checkpoint_every: u32,
+    checkpoint_every_set: bool,
     fail_fast: bool,
     log_interactions: bool,
     log_states: bool,
@@ -74,12 +77,14 @@ impl Default for Options {
             master_chance: 0.3,
             run_number: None,
             output_dir: None,
+            history_dir: None,
             run_numbers: None,
             snapshot_in: None,
             snapshot_out: None,
             clickhouse: false,
             clickhouse_required: false,
             checkpoint_every: 30,
+            checkpoint_every_set: false,
             fail_fast: false,
             log_interactions: true,
             log_states: true,
@@ -109,6 +114,7 @@ fn run() -> Result<(), String> {
         Command::University => run_university(&options),
         Command::Run => run_one_scenario(&options),
         Command::Batch => run_batch(&options),
+        Command::History => run_history(&options),
     }
 }
 
@@ -398,6 +404,131 @@ fn run_batch(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+fn run_history(options: &Options) -> Result<(), String> {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    let source = options
+        .output_dir
+        .as_ref()
+        .ok_or_else(|| "history mode requires --output-dir".to_string())?;
+    let history_root = options.history_dir.clone().unwrap_or_else(|| {
+        source
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("v3-history")
+    });
+    let numbers = options
+        .run_numbers
+        .clone()
+        .unwrap_or_else(|| (55..=108).collect());
+
+    let mut runs = Vec::new();
+    for number in &numbers {
+        let Some(directory) = find_run_directory(source, *number)? else {
+            return Err(format!("run {number} not found under {}", source.display()));
+        };
+        runs.push((*number, directory));
+    }
+
+    let queue = Arc::new(Mutex::new(VecDeque::from(runs)));
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let started = Instant::now();
+    let jobs = options.jobs.max(1);
+    let checkpoint_every = options.checkpoint_every;
+    let history_root = Arc::new(history_root);
+    let mut threads = Vec::new();
+    for _ in 0..jobs {
+        let queue = Arc::clone(&queue);
+        let results = Arc::clone(&results);
+        let history_root = Arc::clone(&history_root);
+        threads.push(std::thread::spawn(move || {
+            loop {
+                let next = queue.lock().expect("queue lock").pop_front();
+                let Some((number, directory)) = next else {
+                    break;
+                };
+                let name = directory
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("run");
+                let output = history_root.join(name);
+                let result = build_history(&directory, &output, checkpoint_every);
+                results
+                    .lock()
+                    .expect("results lock")
+                    .push((number, name.to_string(), result));
+            }
+        }));
+    }
+    for thread in threads {
+        thread.join().expect("history worker");
+    }
+
+    let mut built = 0_u32;
+    let mut skipped = 0_u32;
+    let mut failed = 0_u32;
+    let mut checkpoints = 0_u64;
+    let mut results = results.lock().expect("results lock");
+    results.sort_by_key(|(number, _, _)| *number);
+    for (number, name, result) in results.iter() {
+        match result {
+            Ok(meta) => {
+                built += 1;
+                checkpoints += meta.entries.len() as u64;
+                println!(
+                    "run={number} scenario={name} checkpoints={} bytes={}",
+                    meta.entries.len(),
+                    meta.bytes
+                );
+            }
+            Err(HistoryError::AlreadyExists(_)) => {
+                skipped += 1;
+                println!("run={number} scenario={name} skipped=exists");
+            }
+            Err(error) => {
+                failed += 1;
+                eprintln!("run={number} scenario={name} error={error}");
+            }
+        }
+    }
+    println!("model=automata-history/0.1.0");
+    println!("root={}", history_root.display());
+    println!("built={built}");
+    println!("skipped={skipped}");
+    println!("failed={failed}");
+    println!("checkpoints={checkpoints}");
+    println!("wall_seconds={:.3}", started.elapsed().as_secs_f64());
+    if failed > 0 {
+        return Err(format!("{failed} history run(s) failed"));
+    }
+    Ok(())
+}
+
+fn find_run_directory(root: &Path, number: u16) -> Result<Option<PathBuf>, String> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return Err(format!("failed to read {}: {error}", root.display()));
+        }
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let directory = entry.path();
+        if !directory.is_dir() {
+            continue;
+        }
+        let manifest_path = directory.join("manifest.txt");
+        let Ok(manifest) = automata_io::Manifest::load(&manifest_path) else {
+            continue;
+        };
+        if manifest.run_number().ok() == Some(number) {
+            return Ok(Some(directory));
+        }
+    }
+    Ok(None)
+}
+
 fn print_run_outcome(outcome: &automata_io::RunOutcome) {
     println!("model=automata-runner/0.1.0");
     println!("scenario={}", outcome.scenario_name);
@@ -435,6 +566,10 @@ fn parse_args() -> Result<Options, String> {
             }
             "batch" | "matrix" => {
                 options.command = Command::Batch;
+                raw.remove(0);
+            }
+            "history" | "hist" => {
+                options.command = Command::History;
                 raw.remove(0);
             }
             _ => {}
@@ -497,6 +632,12 @@ fn parse_args() -> Result<Options, String> {
                         "--output-dir requires a value".to_string()
                     })?));
             }
+            "--history-dir" => {
+                options.history_dir =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        "--history-dir requires a value".to_string()
+                    })?));
+            }
             "--snapshot-in" => {
                 options.snapshot_in =
                     Some(PathBuf::from(args.next().ok_or_else(|| {
@@ -511,6 +652,7 @@ fn parse_args() -> Result<Options, String> {
             }
             "--checkpoint-every" => {
                 options.checkpoint_every = parse_u32(args.next(), "--checkpoint-every")?;
+                options.checkpoint_every_set = true;
             }
             "--clickhouse" => {
                 options.clickhouse = true;
@@ -587,11 +729,26 @@ fn parse_args() -> Result<Options, String> {
                 options.days = automata_io::DEFAULT_DAYS_TOTAL;
             }
         }
+        Command::History => {
+            if options.output_dir.is_none() {
+                return Err("history mode requires --output-dir with completed runs".to_string());
+            }
+            if options.run_number.is_some() {
+                return Err("--run-number is only valid in run mode".to_string());
+            }
+            if options.snapshot_in.is_some() || options.snapshot_out.is_some() {
+                return Err("--snapshot-in/out are not valid in history mode".to_string());
+            }
+            if !options.checkpoint_every_set {
+                options.checkpoint_every = 5;
+            }
+        }
         Command::Core => {}
     }
 
-    if options.command != Command::Batch && options.jobs != 1 {
-        return Err("--jobs is only valid in batch mode".to_string());
+    if options.command != Command::Batch && options.command != Command::History && options.jobs != 1
+    {
+        return Err("--jobs is only valid in batch/history mode".to_string());
     }
     if options.command != Command::University
         && (options.snapshot_in.is_some() || options.snapshot_out.is_some())
@@ -607,7 +764,9 @@ fn parse_args() -> Result<Options, String> {
     if !(0.0..=1.0).contains(&options.master_chance) {
         return Err("--master-chance must be in [0, 1]".to_string());
     }
-    if (options.command == Command::Run || options.command == Command::Batch)
+    if (options.command == Command::Run
+        || options.command == Command::Batch
+        || options.command == Command::History)
         && options.checkpoint_every == 0
     {
         return Err("--checkpoint-every must be positive for resumable runs".to_string());
@@ -659,11 +818,28 @@ fn parse_run_numbers(value: Option<String>) -> Result<Vec<u16>, String> {
         if part.is_empty() {
             continue;
         }
-        numbers.push(
-            part.parse()
-                .map_err(|_| format!("invalid run number: {part}"))?,
-        );
+        if let Some((start, end)) = part.split_once("..") {
+            let start: u16 = start
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid run number range: {part}"))?;
+            let end: u16 = end
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid run number range: {part}"))?;
+            if start > end {
+                return Err(format!("invalid run number range: {part}"));
+            }
+            numbers.extend(start..=end);
+        } else {
+            numbers.push(
+                part.parse()
+                    .map_err(|_| format!("invalid run number: {part}"))?,
+            );
+        }
     }
+    numbers.sort_unstable();
+    numbers.dedup();
     if numbers.is_empty() {
         return Err("--run-numbers must contain at least one number".to_string());
     }
@@ -748,10 +924,11 @@ fn print_usage() {
            --snapshot-in <path>  continue a university snapshot\n\
            --snapshot-out <path> write a university snapshot after the run\n\
          \n\
-         Run/batch options:\n\
+         Run/batch/history options:\n\
            --run-number <n>      one reserved v3 scenario (55..108)\n\
-           --run-numbers <list>  comma-separated subset for batch mode\n\
+           --run-numbers <list>  comma-separated subset or range (55..108)\n\
            --output-dir <dir>    run directory or batch root (required)\n\
+           --history-dir <dir>   history cache root (default: sibling v3-history)\n\
            --checkpoint-every <n> snapshot interval in days (default 30)\n\
            --clickhouse          write CSV and ClickHouse (credentials from CLICKHOUSE_*)\n\
            --clickhouse-required fail instead of falling back to CSV-only\n\

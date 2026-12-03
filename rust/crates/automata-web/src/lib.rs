@@ -6,11 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod demo;
 pub mod http;
 pub mod json;
 pub mod runs;
 pub mod scenarios;
 pub mod server;
+pub mod sessions;
 pub mod viewer;
 
 pub use server::{SERVICE_VERSION, WebConfig, serve};

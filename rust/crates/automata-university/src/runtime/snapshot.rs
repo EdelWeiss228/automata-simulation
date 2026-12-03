@@ -15,14 +15,19 @@ use automata_core::{
 };
 
 use crate::calendar::Calendar;
-use crate::campus::Campus;
-use crate::population::{GroupRegistry, Population, PopulationConfig, RotationReport, Student};
+use crate::campus::{Campus, CampusCapacities};
+use crate::population::{
+    BACHELOR_GROUP_SIZE, EmotionInit, GroupRegistry, MASTER_GROUP_SIZE, Population,
+    PopulationConfig, RotationReport, Student,
+};
 use crate::schedule::{PAIRS_PER_DAY, ScheduleBook, WEEKDAYS, WeekSchedule};
 
 use super::{University, UniversityConfig};
 
 pub const SNAPSHOT_MAGIC: [u8; 8] = *b"AUTOV3U1";
-pub const SNAPSHOT_VERSION: u32 = 2;
+pub const SNAPSHOT_VERSION: u32 = 3;
+/// Version 2 stored the fixed 1500/120 roster and has no group-size block.
+pub const SNAPSHOT_VERSION_V2: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SnapshotError {
@@ -59,6 +64,14 @@ impl University {
         writer.u32(SNAPSHOT_VERSION);
         write_university_config(&mut writer, &self.config);
         write_population_config(&mut writer, self.population.config());
+        writer.u32(self.population.bachelor_group_size());
+        writer.u32(self.population.master_group_size());
+        write_emotion_init(&mut writer, self.population.emotion_init());
+        let capacities = self.campus.capacities();
+        writer.u64(capacities.lecture as u64);
+        writer.u64(capacities.seminar as u64);
+        writer.u64(capacities.corridor as u64);
+        writer.u64(capacities.gym as u64);
 
         writer.u64(self.population.rng_state());
         writer.i32(self.population.current_year);
@@ -147,12 +160,37 @@ impl University {
             return Err(SnapshotError::InvalidMagic);
         }
         let version = reader.u32()?;
-        if version != SNAPSHOT_VERSION {
+        if version != SNAPSHOT_VERSION && version != SNAPSHOT_VERSION_V2 {
             return Err(SnapshotError::UnsupportedVersion(version));
         }
+        let legacy_v2 = version == SNAPSHOT_VERSION_V2;
 
         let config = read_university_config(&mut reader)?;
         let population_config = read_population_config(&mut reader)?;
+        let (bachelor_group_size, master_group_size, emotion_init, capacities) = if legacy_v2 {
+            (
+                BACHELOR_GROUP_SIZE,
+                MASTER_GROUP_SIZE,
+                EmotionInit::Legacy,
+                CampusCapacities::default(),
+            )
+        } else {
+            let bachelor_group_size = reader.u32()?;
+            let master_group_size = reader.u32()?;
+            let emotion_init = read_emotion_init(&mut reader)?;
+            let capacities = CampusCapacities {
+                lecture: reader.u64()? as usize,
+                seminar: reader.u64()? as usize,
+                corridor: reader.u64()? as usize,
+                gym: reader.u64()? as usize,
+            };
+            (
+                bachelor_group_size,
+                master_group_size,
+                emotion_init,
+                capacities,
+            )
+        };
         let population_rng = reader.u64()?;
         let current_year = reader.i32()?;
         let next_stable_id = reader.u32()?;
@@ -205,7 +243,7 @@ impl University {
             emotions.push(vector);
         }
 
-        let campus = Campus::new(config.start_year);
+        let campus = Campus::with_capacities(config.start_year, capacities);
         let schedule_count = reader.count(1_000_000)?;
         let mut schedules = ScheduleBook::new();
         for _ in 0..schedule_count {
@@ -257,6 +295,9 @@ impl University {
             next_stable_id,
             bachelor_weights,
             master_weights,
+            bachelor_group_size,
+            master_group_size,
+            emotion_init,
         );
 
         let n = population.students.len();
@@ -324,6 +365,48 @@ impl University {
         };
         university.sync_university_state();
         Ok(university)
+    }
+}
+
+fn write_emotion_init(writer: &mut Writer, init: EmotionInit) {
+    match init {
+        EmotionInit::Legacy => writer.u8(0),
+        EmotionInit::Uniform { min, max } => {
+            writer.u8(1);
+            writer.i16(min);
+            writer.i16(max);
+        }
+        EmotionInit::Normal {
+            mean,
+            std,
+            min,
+            max,
+        } => {
+            writer.u8(2);
+            writer.f32(mean);
+            writer.f32(std);
+            writer.i16(min);
+            writer.i16(max);
+        }
+    }
+}
+
+fn read_emotion_init(reader: &mut Reader<'_>) -> Result<EmotionInit, SnapshotError> {
+    match reader.u8()? {
+        0 => Ok(EmotionInit::Legacy),
+        1 => Ok(EmotionInit::Uniform {
+            min: reader.i16()?,
+            max: reader.i16()?,
+        }),
+        2 => Ok(EmotionInit::Normal {
+            mean: reader.f32()?,
+            std: reader.f32()?,
+            min: reader.i16()?,
+            max: reader.i16()?,
+        }),
+        tag => Err(SnapshotError::InvalidData(format!(
+            "unknown emotion init tag {tag}"
+        ))),
     }
 }
 
