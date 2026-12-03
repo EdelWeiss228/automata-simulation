@@ -441,7 +441,13 @@ fn run_route(config: &WebConfig, rest: &str) -> Response {
                 .join(name)
                 .join(automata_io::HISTORY_FILE);
             match HistoryIndex::open(&path) {
-                Ok(index) => Response::json(200, index.meta.to_json()),
+                Ok(index) => {
+                    let meta_path = path.with_file_name(automata_io::HISTORY_META_FILE);
+                    match fs::read_to_string(&meta_path) {
+                        Ok(body) => Response::json(200, body.trim().to_string()),
+                        Err(_) => Response::json(200, index.meta.to_json()),
+                    }
+                }
                 Err(_) => Response::json(
                     200,
                     format!(
@@ -828,7 +834,10 @@ mod tests {
         };
         let meta = route(&config, &request("GET", "/api/runs/55/history"));
         assert_eq!(meta.status, 200);
-        assert!(String::from_utf8_lossy(&meta.body).contains("\"available\":true"));
+        let body = String::from_utf8_lossy(&meta.body);
+        assert!(body.contains("\"available\":true"));
+        assert!(body.contains("\"run_number\":55"));
+        assert!(body.contains("\"run_name\":\"Run55_Erudition\""));
 
         let mut create = request("POST", "/api/runs/55/session");
         create.body = br#"{"day":3}"#.to_vec();
