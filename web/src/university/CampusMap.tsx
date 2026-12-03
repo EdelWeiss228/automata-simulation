@@ -247,7 +247,6 @@ export default function CampusMap({
 
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return
-    event.currentTarget.setPointerCapture(event.pointerId)
     movedRef.current = false
     dragRef.current = {
       startX: event.clientX,
@@ -263,9 +262,13 @@ export default function CampusMap({
     if (!drag) return
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
-    if (Math.abs(dx) + Math.abs(dy) > 3) {
+    if (!drag.moved) {
+      if (Math.abs(dx) + Math.abs(dy) <= 3) return
       drag.moved = true
       movedRef.current = true
+      // Capture only after the gesture becomes a drag; capturing on
+      // pointerdown would retarget clicks away from agents and rooms.
+      event.currentTarget.setPointerCapture(event.pointerId)
     }
     const rect = event.currentTarget.getBoundingClientRect()
     const scaleX = viewBox.width / rect.width
@@ -279,9 +282,12 @@ export default function CampusMap({
     )
   }
 
-  const onPointerUp = () => {
+  const onPointerUp = (event?: React.PointerEvent<SVGSVGElement>) => {
     if (dragRef.current) movedRef.current = dragRef.current.moved
     dragRef.current = null
+    if (event && event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
   }
 
   const interactionLines = useMemo(

@@ -9,13 +9,16 @@ import {
   type RunSummary,
 } from './api'
 import Showcase from './Showcase'
+import ApartmentView from './apartment/ApartmentView'
 import UniversityView from './university/UniversityView'
 
-type View = 'showcase' | 'university' | 'runs'
+type View = 'showcase' | 'university' | 'apartment' | 'runs'
 
 function viewFromHash(): View {
   const hash = window.location.hash.replace('#', '')
-  if (hash === 'university' || hash === 'runs') return hash
+  if (hash === 'university' || hash === 'apartment' || hash === 'runs') {
+    return hash
+  }
   return 'showcase'
 }
 
@@ -138,9 +141,11 @@ export default function App() {
               ? 'витрина проекта'
               : view === 'university'
                 ? 'карта кампуса · снимок последнего дня'
-                : loading
-                  ? 'загрузка прогонов…'
-                  : `${totals.total} прогонов · данные из манифестов`}
+                : view === 'apartment'
+                  ? 'ЖК · альтернативная сцена · демо-данные'
+                  : loading
+                    ? 'загрузка прогонов…'
+                    : `${totals.total} прогонов · данные из манифестов`}
           </div>
         </div>
         <nav className="nav">
@@ -155,6 +160,12 @@ export default function App() {
             onClick={() => setView('university')}
           >
             Университет
+          </button>
+          <button
+            className={view === 'apartment' ? 'active' : ''}
+            onClick={() => setView('apartment')}
+          >
+            ЖК
           </button>
           <button
             className={view === 'runs' ? 'active' : ''}
@@ -189,6 +200,8 @@ export default function App() {
             tokenRevision={tokenRevision}
             onOpenRuns={() => setView('runs')}
           />
+        ) : view === 'apartment' ? (
+          <ApartmentView />
         ) : (
           <>
         <div className="cards">

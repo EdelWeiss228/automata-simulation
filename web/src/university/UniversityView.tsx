@@ -457,7 +457,7 @@ export default function UniversityView({
             <div className="uni-slot-grid">
               {SLOT_SEQUENCE.map((item, index) => (
                 <button
-                  key={`${item.kind}-${item.kind === 'pair' ? item.pair : ''}`}
+                  key={`slot-${index}-${slotKey(item)}`}
                   className={slotIndex === index ? 'active' : ''}
                   onClick={() => {
                     setSlotIndex(index)
