@@ -964,7 +964,15 @@ export default function CampusMap({
             rowIndex * (MASTER_CARD.height + MASTER_CARD.gapY)
           const ratio = Math.min(1, row.total / maxTotal)
           return (
-            <g key={row.code} className="map-master-card">
+            <g
+              key={row.code}
+              className="map-master-card"
+              onClick={() => {
+                if (!row.faculty) return
+                if (cohortFilter.startsWith('b')) setCohortFilter('all')
+                openFaculty(row.faculty)
+              }}
+            >
               <rect
                 x={x}
                 y={y}
@@ -1020,7 +1028,15 @@ export default function CampusMap({
                 const count = row.cohorts.get(cohort.key) ?? 0
                 const barY = y + 102 + cohortIndex * 38
                 return (
-                  <g key={cohort.key}>
+                  <g
+                    key={cohort.key}
+                    className="map-master-cohort"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setCohortFilter(cohort.key)
+                      if (row.faculty) openFaculty(row.faculty)
+                    }}
+                  >
                     <text
                       x={x + 20}
                       y={barY + 12}
@@ -1055,12 +1071,21 @@ export default function CampusMap({
                   </g>
                 )
               })}
+              {row.faculty && (
+                <text
+                  x={x + 20}
+                  y={y + MASTER_CARD.height - 14}
+                  className="map-master-open"
+                >
+                  открыть факультет →
+                </text>
+              )}
             </g>
           )
         })}
       </g>
     )
-  }, [cohortFilter, filteredPlaced.length, masterDirectionStats])
+  }, [cohortFilter, filteredPlaced.length, masterDirectionStats, openFaculty])
 
   const roomLayer = useMemo(() => {
     if (!focusScene) return null
@@ -1540,7 +1565,13 @@ export default function CampusMap({
               {focusPlaced.length === 0 && (
                 <text
                   x={focusScene ? focusScene.width / 2 : 0}
-                  y={focusScene ? focusScene.height / 2 : 0}
+                  y={
+                    focusScene
+                      ? focusScene.dense
+                        ? focusScene.height / 2
+                        : focusScene.height - 28
+                      : 0
+                  }
                   textAnchor="middle"
                   className="map-empty-text"
                 >

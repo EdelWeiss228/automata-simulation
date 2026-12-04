@@ -3823,12 +3823,30 @@ select:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.map-master-card {
+  cursor: pointer;
+}
+
 .map-master-card rect {
   transition: filter 120ms ease;
 }
 
 .map-master-card:hover rect:first-of-type {
   filter: brightness(0.98);
+}
+
+.map-master-cohort {
+  cursor: pointer;
+}
+
+.map-master-cohort:hover text {
+  fill: #4f3d70;
+}
+
+.map-master-open {
+  font-size: 11px;
+  font-weight: 650;
+  fill: #6f4fa3;
 }
 
 .map-master-direction {

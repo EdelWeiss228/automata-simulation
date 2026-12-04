@@ -62,38 +62,57 @@ const KIND_LABELS: Record<ViewerRoom['kind'], string> = {
 function deskScene(box: RoomBox): FocusScene {
   const capacity = Math.max(1, box.room.capacity)
   const seatCount = Math.min(capacity, MAX_RENDERED_AGENTS)
-  const deskCount = Math.ceil(seatCount / 2)
-  const deskCols = clamp(Math.ceil(Math.sqrt(deskCount * 2)), 4, 8)
-  const deskRows = Math.ceil(deskCount / deskCols)
-  const marginX = 56
-  const gapX = 18
+  // v2 `get_room_cols` uses six seats per row in lecture halls and seminars.
+  // A desk covers two neighbouring seats, so each row has three desks.
+  const seatsPerRow = 6
+  const desksPerRow = seatsPerRow / 2
+  const rowCount = Math.ceil(seatCount / seatsPerRow)
   const top = HEADER_TOP
   const bottom = 42
   const width = FOCUS_VIEW.width
   const height = FOCUS_VIEW.height
-  const availW = width - marginX * 2
   const availH = height - top - bottom
-  const deskW = (availW - (deskCols - 1) * gapX) / deskCols
-  const rowH = availH / Math.max(1, deskRows)
-  const deskH = clamp(rowH * 0.3, 14, 30)
-  const chairGap = clamp(rowH * 0.12, 4, 16)
+  const marginX = 35
+  const marginY = 30
+  const rowH = (availH - marginY * 2) / Math.max(1, rowCount)
+  // Keep the grid narrow enough that a desk still reads as a desk: the
+  // 17-row lecture hall would otherwise become a stack of full-width bars.
+  const seatStep = clamp(rowH * 3.2, 40, 96)
+  const deskW = seatStep + 12
+  const gridW = (seatsPerRow - 1) * seatStep + 12
+  const planW = gridW + marginX * 2
+  const planX = (width - planW) / 2
+  const firstSeatX = planX + marginX + 6
+  const firstDeskY = top + marginY
+  const deskH = clamp(rowH * 0.35, 8, 24)
+  const chairGap = clamp(rowH * 0.18, 6, 14)
   const desks: FocusDesk[] = []
   const seats: SeatPoint[] = []
 
-  for (let desk = 0; desk < deskCount; desk += 1) {
-    const column = desk % deskCols
-    const row = Math.floor(desk / deskCols)
-    const x = marginX + column * (deskW + gapX)
-    const y = top + row * rowH + rowH * 0.08
-    desks.push({ x, y, width: deskW, height: deskH })
-    seats.push(
-      { x: x + deskW * 0.28, y: y + deskH + chairGap },
-      { x: x + deskW * 0.72, y: y + deskH + chairGap },
-    )
+  for (let row = 0; row < rowCount; row += 1) {
+    const deskY = firstDeskY + row * rowH
+    for (let col = 0; col < seatsPerRow; col += 1) {
+      const index = row * seatsPerRow + col
+      if (index >= seatCount) break
+      seats.push({
+        x: firstSeatX + col * seatStep,
+        y: deskY + deskH + chairGap,
+      })
+    }
+    for (let desk = 0; desk < desksPerRow; desk += 1) {
+      const firstSeat = row * seatsPerRow + desk * 2
+      if (firstSeat >= seatCount) break
+      desks.push({
+        x: firstSeatX + desk * 2 * seatStep - 6,
+        y: deskY,
+        width: deskW,
+        height: deskH,
+      })
+    }
   }
 
-  const boardWidth = box.room.kind === 'Lecture' ? 460 : 320
-  const lecternWidth = box.room.kind === 'Lecture' ? 132 : 108
+  const boardWidth = planW * 0.55
+  const lecternWidth = planW * 0.18
   return {
     width,
     height,
@@ -103,7 +122,7 @@ function deskScene(box: RoomBox): FocusScene {
     label: roomLabel(box.room.id),
     subtitle: box.subtitle,
     capacity,
-    seats: seats.slice(0, seatCount),
+    seats,
     desks,
     board: {
       x: (width - boardWidth) / 2,
@@ -119,8 +138,8 @@ function deskScene(box: RoomBox): FocusScene {
     },
     sections: [],
     contentTop: top,
-    cols: deskCols * 2,
-    radius: clamp(deskW * 0.085, 5.5, 10),
+    cols: seatsPerRow,
+    radius: clamp(seatStep * 0.09, 4, 9),
     dense: false,
     rendered: seatCount,
   }
