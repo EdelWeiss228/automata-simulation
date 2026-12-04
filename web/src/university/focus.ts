@@ -1,5 +1,4 @@
 import type { PlacedAgent, RoomBox, SeatPoint } from './layout'
-import { roomLabel } from './layout'
 import type { ViewerRoom } from './types'
 
 /// Room focus uses its own virtual canvas instead of the tiny campus cell
@@ -119,7 +118,7 @@ function deskScene(box: RoomBox): FocusScene {
     roomId: box.room.id,
     kind: box.room.kind,
     kindLabel: KIND_LABELS[box.room.kind],
-    label: roomLabel(box.room.id),
+    label: box.label,
     subtitle: box.subtitle,
     capacity,
     seats,
@@ -193,7 +192,7 @@ function denseScene(box: RoomBox, agentCount: number): FocusScene {
     roomId: box.room.id,
     kind: box.room.kind,
     kindLabel: KIND_LABELS[box.room.kind],
-    label: roomLabel(box.room.id),
+    label: box.label,
     subtitle: box.subtitle,
     capacity,
     seats,

@@ -563,7 +563,25 @@ impl Population {
 
         for index in eligible {
             let student = &self.students[index];
-            let direction = master_direction_for_faculty(&student.faculty);
+            let preferred = master_direction_for_faculty(&student.faculty);
+            let preferred_has_place = preferred
+                .is_some_and(|direction| master_counts[direction] < self.master_group_size);
+
+            // `ГП` is the random direction: it has no bachelor feeder of its
+            // own, but it absorbs the overflow from every profile once that
+            // profile's cohort is full.  Half of its places stay reserved for
+            // external admissions, so the cohort always mixes new students
+            // with continuing bachelors from all faculties.
+            let random_direction_promoted_cap = self.master_group_size.div_ceil(2);
+            let direction = if preferred_has_place {
+                preferred
+            } else if preferred.is_some()
+                && master_counts.get("ГП").copied().unwrap_or(0) < random_direction_promoted_cap
+            {
+                Some("ГП")
+            } else {
+                preferred
+            };
             let group = direction.map(|direction| master_group_id(direction, next_year));
 
             let has_place = direction
@@ -828,22 +846,35 @@ pub fn master_group_id(direction: &str, enrollment_year: i32) -> String {
     format!("{direction}-{}", year_suffix(enrollment_year))
 }
 
+/// Master's direction that continues a bachelor's profile.
+///
+/// This is a semantic mapping, not a positional one: a mathematician goes to
+/// `ММ`, a psychologist to `ПМ`, an economist to `ЭкМ`, and so on.  `ГП` has
+/// no feeder of its own; it is the random direction that accepts both external
+/// admissions and overflow from every other profile.
 pub fn master_direction_for_faculty(faculty: &str) -> Option<&'static str> {
     match faculty {
-        "П" => Some("ММ"),
+        "М" => Some("ММ"),
+        "П" => Some("ПМ"),
         "Р" => Some("РМ"),
-        "М" | "Эк" => Some("ЭкМ"),
-        "Ф" => Some("ПМ"),
+        "Эк" => Some("ЭкМ"),
+        "Ф" => Some("ПО"),
         _ => None,
     }
 }
 
+/// Bachelor faculty behind a master's direction.  `—` marks the random
+/// direction (`ГП`), which has no single feeder faculty: its cohort mixes
+/// external admissions with continuing bachelors from every profile.
 pub fn parent_faculty_for_direction(direction: &str) -> &'static str {
-    let index = MASTER_DIRECTIONS
-        .iter()
-        .position(|candidate| *candidate == direction)
-        .unwrap_or(0);
-    BACHELOR_FACULTIES[index % BACHELOR_FACULTIES.len()]
+    match direction {
+        "ММ" => "М",
+        "ПМ" => "П",
+        "РМ" => "Р",
+        "ЭкМ" => "Эк",
+        "ПО" => "Ф",
+        _ => "—",
+    }
 }
 
 pub fn all_group_ids(population: &Population) -> BTreeSet<String> {
@@ -897,6 +928,74 @@ mod tests {
                 assert_eq!(count, 25, "bachelor group {group}");
             }
         }
+    }
+
+    #[test]
+    fn master_directions_follow_bachelor_profiles() {
+        assert_eq!(master_direction_for_faculty("М"), Some("ММ"));
+        assert_eq!(master_direction_for_faculty("П"), Some("ПМ"));
+        assert_eq!(master_direction_for_faculty("Р"), Some("РМ"));
+        assert_eq!(master_direction_for_faculty("Эк"), Some("ЭкМ"));
+        assert_eq!(master_direction_for_faculty("Ф"), Some("ПО"));
+        assert_eq!(master_direction_for_faculty("ГП"), None);
+
+        assert_eq!(parent_faculty_for_direction("ММ"), "М");
+        assert_eq!(parent_faculty_for_direction("ПМ"), "П");
+        assert_eq!(parent_faculty_for_direction("РМ"), "Р");
+        assert_eq!(parent_faculty_for_direction("ЭкМ"), "Эк");
+        assert_eq!(parent_faculty_for_direction("ПО"), "Ф");
+        assert_eq!(parent_faculty_for_direction("ГП"), "—");
+    }
+
+    #[test]
+    fn initial_external_masters_use_the_matching_parent_faculty() {
+        let population = population();
+        for student in &population.students {
+            if student.degree != Degree::Master || !student.string_id.starts_with("M-") {
+                continue;
+            }
+            let direction = student
+                .direction
+                .as_deref()
+                .expect("external master has a direction");
+            assert_eq!(student.faculty, parent_faculty_for_direction(direction));
+        }
+    }
+
+    #[test]
+    fn rotation_promotes_bachelors_into_their_profile_or_the_random_direction() {
+        let mut population = Population::new(PopulationConfig {
+            master_chance: 1.0,
+            ..PopulationConfig::default()
+        });
+        population.rotate(2025);
+
+        let mut promoted = 0;
+        let mut promoted_to_gp = 0;
+        for student in &population.students {
+            if student.degree != Degree::Master || !student.string_id.starts_with("S-") {
+                continue;
+            }
+            promoted += 1;
+            let expected = master_direction_for_faculty(&student.faculty)
+                .expect("a promoted bachelor has a master direction");
+            let direction = student
+                .direction
+                .as_deref()
+                .expect("a promoted bachelor has a direction");
+            assert!(
+                direction == expected || direction == "ГП",
+                "{} went to {direction}, expected {expected} or ГП",
+                student.string_id
+            );
+            if direction == "ГП" {
+                promoted_to_gp += 1;
+            }
+        }
+        assert!(promoted > 0);
+        // With every candidate promoted, the five profile cohorts fill first
+        // and their overflow lands in the random ГП direction.
+        assert!(promoted_to_gp > 0);
     }
 
     #[test]
@@ -1034,7 +1133,9 @@ mod tests {
         assert_eq!(population.masters(), 120);
         assert_eq!(report.new_bachelors, 375);
         assert_eq!(report.continued_bachelors + report.new_external_masters, 60);
-        assert!(report.continued_bachelors <= 40);
+        // 50 profile places + at most 5 promoted places in the random
+        // direction; the remaining places go to external admissions.
+        assert!(report.continued_bachelors <= 55);
 
         let mut per_master_group: BTreeMap<&str, u32> = BTreeMap::new();
         for student in &population.students {
@@ -1217,8 +1318,10 @@ mod tests {
             ..PopulationConfig::default()
         });
         let all_report = all.rotate(2025);
-        assert_eq!(all_report.continued_bachelors, 40);
-        assert_eq!(all_report.new_external_masters, 20);
+        // 50 profile places + 5 promoted places in the random direction;
+        // the other 5 places in ГП stay reserved for external admissions.
+        assert_eq!(all_report.continued_bachelors, 55);
+        assert_eq!(all_report.new_external_masters, 5);
     }
 
     #[test]

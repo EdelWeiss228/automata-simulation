@@ -40,6 +40,7 @@ export interface RoomBox {
   y: number
   width: number
   height: number
+  number: number | null
   label: string
   subtitle: string
   seats: SeatPoint[]
@@ -160,20 +161,43 @@ function suffixOffset(suffix: number, startYear: number | undefined): number {
   return (currentSuffix - suffix + 100) % 100
 }
 
-export function roomLabel(id: string): string {
-  if (id === 'CORRIDOR') return 'ХОЛЛ · коридор'
-  if (id === 'GYM') return 'СПОРТЗАЛ'
+/** v2 display numbering: 101+ for lectures, 201+ for seminars. */
+export function roomNumber(id: string, startYear?: number): number | null {
+  if (id === 'CORRIDOR' || id === 'GYM') return null
   const identity = parseRoom(id)
-  if (!identity) return id
+  if (!identity) return null
+  const facultyIndex = FACULTIES.indexOf(identity.faculty)
+  if (facultyIndex < 0) return null
+  const offset = suffixOffset(identity.suffix, startYear ?? 2024)
   if (id.endsWith('_L')) {
-    return `${identity.faculty}-${identity.suffix} · лекция`
+    return 101 + facultyIndex * 5 + offset
   }
-  return `${identity.faculty}-${identity.suffix}-${identity.group} · семинар`
+  const group = identity.group ?? 1
+  return 201 + facultyIndex * 15 + offset * 3 + (group - 1)
 }
 
-export function roomSubtitle(room: ViewerRoom): string {
-  if (room.kind === 'Lecture') return 'лекционный поток'
-  if (room.kind === 'Seminar') return 'академическая группа'
+export function roomLabel(id: string, startYear?: number): string {
+  if (id === 'CORRIDOR') return 'ХОЛЛ · коридор'
+  if (id === 'GYM') return 'СПОРТЗАЛ'
+  const number = roomNumber(id, startYear)
+  if (number === null) return id
+  return id.endsWith('_L') ? `№${number} (Л)` : `№${number}`
+}
+
+export function roomSubtitle(room: ViewerRoom, startYear?: number): string {
+  const identity = parseRoom(room.id)
+  if (room.kind === 'Lecture') {
+    if (!identity) return 'лекционный поток'
+    const year =
+      startYear === undefined
+        ? 2000 + identity.suffix
+        : startYear - suffixOffset(identity.suffix, startYear)
+    return `${identity.faculty} · набор ${year} · поток`
+  }
+  if (room.kind === 'Seminar') {
+    if (!identity) return 'академическая группа'
+    return `${identity.faculty}-${identity.suffix}-${identity.group} · группа`
+  }
   if (room.kind === 'Corridor') return 'перемены'
   return 'три спортивные секции'
 }
@@ -261,18 +285,21 @@ function makeBox(
   identity: RoomIdentity | null,
   streamIndex: number,
   streamSuffix: number,
+  startYear?: number,
 ): RoomBox {
   const seats = makeSeats(room.id, room.kind, room.capacity, x, y, width, height)
   const faculty = identity?.faculty ?? ''
   const group = identity?.group ?? null
+  const number = roomNumber(room.id, startYear)
   return {
     room,
     x,
     y,
     width,
     height,
-    label: roomLabel(room.id),
-    subtitle: roomSubtitle(room),
+    number,
+    label: roomLabel(room.id, startYear),
+    subtitle: roomSubtitle(room, startYear),
     seats,
     desks: makeDesks(room, seats, width),
     faculty,
@@ -280,13 +307,15 @@ function makeBox(
     streamSuffix,
     group,
     shortLabel:
-      room.kind === 'Lecture'
-        ? 'ЛЕКЦИЯ'
-        : room.kind === 'Seminar'
-          ? `СЕМИНАР ${group ?? ''}`.trim()
-          : room.kind === 'Gym'
-            ? 'СПОРТЗАЛ'
-            : 'ХОЛЛ',
+      number !== null
+        ? `№${number}`
+        : room.kind === 'Gym'
+          ? 'СПОРТЗАЛ'
+          : room.kind === 'Lecture'
+            ? 'ЛЕКЦИЯ'
+            : room.kind === 'Seminar'
+              ? 'СЕМИНАР'
+              : 'ХОЛЛ',
   }
 }
 
@@ -345,6 +374,7 @@ export function buildLayout(rooms: ViewerRoom[], startYear?: number): CampusLayo
             parseRoom(lecture.id),
             streamIndex + 1,
             suffix,
+            startYear,
           ),
         )
       }
@@ -370,6 +400,7 @@ export function buildLayout(rooms: ViewerRoom[], startYear?: number): CampusLayo
             parseRoom(room.id),
             streamIndex + 1,
             suffix,
+            startYear,
           ),
         )
       })
@@ -395,6 +426,7 @@ export function buildLayout(rooms: ViewerRoom[], startYear?: number): CampusLayo
       null,
       0,
       0,
+      startYear,
     )
     boxes.push(corridorBox)
   }
@@ -411,6 +443,7 @@ export function buildLayout(rooms: ViewerRoom[], startYear?: number): CampusLayo
       null,
       0,
       0,
+      startYear,
     )
     boxes.push(gymBox)
   }

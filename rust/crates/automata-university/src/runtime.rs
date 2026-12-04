@@ -925,9 +925,9 @@ mod tests {
         assert_eq!(days, TOTAL_DAYS);
         assert_eq!(sundays, 173);
         assert_eq!(rotations, 3);
-        assert_eq!(interactions, 4_294_325);
+        assert_eq!(interactions, 4_307_678);
         assert_eq!(university.population.bachelors(), 1500);
         assert_eq!(university.population.masters(), 120);
-        assert_eq!(university.state_hash(), 0x79f5_8093_8535_8043);
+        assert_eq!(university.state_hash(), 0xa693_f4c8_0dcb_7257);
     }
 }

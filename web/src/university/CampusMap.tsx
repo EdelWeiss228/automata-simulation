@@ -7,7 +7,7 @@ import {
   type InteractionLine,
 } from './interactions'
 import type { CampusLayout, PlacedAgent, RoomBox, Slot } from './layout'
-import { COHORTS, cohortKey, roomLabel, slotLabel } from './layout'
+import { COHORTS, cohortKey, slotLabel } from './layout'
 import type { RelationEdge, TraceContact, ViewerAgent } from './types'
 
 interface CampusMapProps {
@@ -114,6 +114,16 @@ function mastersLabel(count: number): string {
     return `${count} магистранта`
   }
   return `${count} магистрантов`
+}
+
+function roomsLabel(count: number): string {
+  const last = count % 10
+  const lastTwo = count % 100
+  if (last === 1 && lastTwo !== 11) return `${count} аудитория`
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
+    return `${count} аудитории`
+  }
+  return `${count} аудиторий`
 }
 
 function fitBounds(bounds: Bounds, aspect: number): ViewBox {
@@ -671,7 +681,9 @@ export default function CampusMap({
     return rows.sort(
       (left, right) =>
         right.agents.length - left.agents.length ||
-        roomLabel(left.box.room.id).localeCompare(roomLabel(right.box.room.id)),
+        (left.box.number ?? Number.MAX_SAFE_INTEGER) -
+          (right.box.number ?? Number.MAX_SAFE_INTEGER) ||
+        left.box.room.id.localeCompare(right.box.room.id),
     )
   }, [directionFilter, filteredPlaced, layout.byId, placed])
 
@@ -944,7 +956,7 @@ export default function CampusMap({
                   ? stat.agents > 0
                     ? '6 направлений · 2 курса'
                     : 'магистратура не набрана'
-                  : `${stat.rooms} аудиторий · 4 курса`}
+                  : `${roomsLabel(stat.rooms)} · 4 курса`}
               </text>
             </g>
           )
@@ -1123,7 +1135,9 @@ export default function CampusMap({
                   textAnchor="end"
                   className="map-master-faculty"
                 >
-                  базовый факультет {row.faculty}
+                  {row.code === 'ГП'
+                    ? 'случайное направление'
+                    : `из бакалавриата ${row.faculty}`}
                 </text>
               )}
               <text
@@ -1236,13 +1250,15 @@ export default function CampusMap({
         <text x={DIRECTION_VIEW.x} y={54} className="map-overview-subtitle">
           {mastersLabel(totals.total)} ·{' '}
           {activeCohort ? activeCohort.label : '2 курса'} ·{' '}
-          {totals.parentFaculty
-            ? `базовый факультет ${totals.parentFaculty}`
-            : 'базовый факультет не задан'}
+          {directionFilter === 'ГП'
+            ? 'случайное направление'
+            : totals.parentFaculty && totals.parentFaculty !== '—'
+              ? `из бакалавриата ${totals.parentFaculty}`
+              : 'внешний набор'}
         </text>
         <text x={DIRECTION_VIEW.x} y={76} className="map-direction-note">
-          Базовый факультет — условная привязка из v2. Группа ММ-24 =
-          направление и год набора; занятия идут в аудиториях всех факультетов.
+          В новых прогонах: М→ММ · П→ПМ · Р→РМ · Эк→ЭкМ · Ф→ПО · ГП —
+          случайное направление. Занятия идут в аудиториях всех факультетов.
         </text>
         {masterCohorts.map((cohort, index) => {
           const count = totals.cohorts.get(cohort.key) ?? 0
@@ -1276,10 +1292,7 @@ export default function CampusMap({
           СЕЙЧАС В АУДИТОРИЯХ · {slotLabel(slot).toLowerCase()}
         </text>
         <text x={DIRECTION_VIEW.x} y={206} className="map-direction-subtitle">
-          {totalInRooms} на местах ·{' '}
-          {directionRooms.length === 1
-            ? '1 аудитория'
-            : `${directionRooms.length} аудиторий`}
+          {totalInRooms} на местах · {roomsLabel(directionRooms.length)}
           {activeCohort ? ` · фильтр: ${activeCohort.label}` : ''}
         </text>
         {directionRooms.length === 0 && (
@@ -1609,7 +1622,7 @@ export default function CampusMap({
           : level === 'faculty'
             ? `факультет ${faculty ?? ''}`
             : focusedBox
-              ? roomLabel(focusedBox.room.id)
+              ? focusedBox.label
               : 'аудитория'
 
   return (

@@ -212,7 +212,9 @@ export default function AgentInspector({
               <div className="agent-facts">
                 <div>
                   <span>Факультет</span>
-                  <strong>{agent.faculty}</strong>
+                  <strong>
+                    {agent.faculty === '—' ? 'внешний набор' : agent.faculty}
+                  </strong>
                 </div>
                 <div>
                   <span>Группа</span>
