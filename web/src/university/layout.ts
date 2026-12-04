@@ -45,9 +45,73 @@ export interface RoomBox {
   seats: SeatPoint[]
   desks: DeskRect[]
   faculty: string
-  yearIndex: number
+  streamIndex: number
+  streamSuffix: number
   group: number | null
   shortLabel: string
+}
+
+export interface StreamInfo {
+  index: number
+  suffix: number
+  enrollmentYear: number
+}
+
+export interface Cohort {
+  key: string
+  label: string
+  shortLabel: string
+  degree: 'Bachelor' | 'Master'
+  year: number
+}
+
+export const COHORTS: Cohort[] = [
+  {
+    key: 'b1',
+    label: '1 курс',
+    shortLabel: '1 курс',
+    degree: 'Bachelor',
+    year: 1,
+  },
+  {
+    key: 'b2',
+    label: '2 курс',
+    shortLabel: '2 курс',
+    degree: 'Bachelor',
+    year: 2,
+  },
+  {
+    key: 'b3',
+    label: '3 курс',
+    shortLabel: '3 курс',
+    degree: 'Bachelor',
+    year: 3,
+  },
+  {
+    key: 'b4',
+    label: '4 курс',
+    shortLabel: '4 курс',
+    degree: 'Bachelor',
+    year: 4,
+  },
+  {
+    key: 'm1',
+    label: '1 курс магистратуры',
+    shortLabel: '1 курс',
+    degree: 'Master',
+    year: 1,
+  },
+  {
+    key: 'm2',
+    label: '2 курс магистратуры',
+    shortLabel: '2 курс',
+    degree: 'Master',
+    year: 2,
+  },
+]
+
+export function cohortKey(agent: ViewerAgent): string {
+  return `${agent.degree === 'Master' ? 'm' : 'b'}${agent.course_year}`
 }
 
 export interface CampusLayout {
@@ -56,7 +120,7 @@ export interface CampusLayout {
   width: number
   height: number
   faculties: string[]
-  years: number[]
+  streams: StreamInfo[]
   corridorBox: RoomBox | null
   gymBox: RoomBox | null
   gymSections: SeatPoint[][]
@@ -87,6 +151,13 @@ function parseRoom(id: string): RoomIdentity | null {
     }
   }
   return null
+}
+
+/** Distance in years from the current academic year, tolerating 99→00. */
+function suffixOffset(suffix: number, startYear: number | undefined): number {
+  if (startYear === undefined) return 0
+  const currentSuffix = ((startYear % 100) + 100) % 100
+  return (currentSuffix - suffix + 100) % 100
 }
 
 export function roomLabel(id: string): string {
@@ -188,7 +259,8 @@ function makeBox(
   width: number,
   height: number,
   identity: RoomIdentity | null,
-  yearIndex: number,
+  streamIndex: number,
+  streamSuffix: number,
 ): RoomBox {
   const seats = makeSeats(room.id, room.kind, room.capacity, x, y, width, height)
   const faculty = identity?.faculty ?? ''
@@ -204,7 +276,8 @@ function makeBox(
     seats,
     desks: makeDesks(room, seats, width),
     faculty,
-    yearIndex,
+    streamIndex,
+    streamSuffix,
     group,
     shortLabel:
       room.kind === 'Lecture'
@@ -217,7 +290,7 @@ function makeBox(
   }
 }
 
-export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
+export function buildLayout(rooms: ViewerRoom[], startYear?: number): CampusLayout {
   const lectures = rooms.filter((room) => room.kind === 'Lecture')
   const seminars = rooms.filter((room) => room.kind === 'Seminar')
   const corridor = rooms.find((room) => room.kind === 'Corridor') ?? null
@@ -234,18 +307,28 @@ export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
         .map((room) => parseRoom(room.id)?.suffix)
         .filter((suffix): suffix is number => suffix !== undefined),
     ),
-  ].sort((left, right) => right - left)
-  const yearOf = new Map(suffixes.map((suffix, index) => [suffix, index + 1]))
+  ].sort((left, right) => {
+    if (startYear === undefined) return right - left
+    return suffixOffset(left, startYear) - suffixOffset(right, startYear)
+  })
+  const streams: StreamInfo[] = suffixes.map((suffix, index) => {
+    const offset = suffixOffset(suffix, startYear)
+    return {
+      index: index + 1,
+      suffix,
+      enrollmentYear:
+        startYear === undefined ? 2000 + suffix : startYear - offset,
+    }
+  })
 
   const gridX = PAD + LEFT_W
   const gridY = PAD + HEADER_H
   const boxes: RoomBox[] = []
 
   faculties.forEach((faculty, facultyIndex) => {
-    suffixes.forEach((suffix, yearIndex) => {
+    suffixes.forEach((suffix, streamIndex) => {
       const cellX = gridX + facultyIndex * (CELL_W + CELL_GAP_X)
-      const cellY = gridY + yearIndex * (CELL_H + CELL_GAP_Y)
-      const year = yearOf.get(suffix) ?? yearIndex + 1
+      const cellY = gridY + streamIndex * (CELL_H + CELL_GAP_Y)
 
       const lecture = lectures.find((room) => {
         const identity = parseRoom(room.id)
@@ -260,7 +343,8 @@ export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
             CELL_W,
             LECTURE_H,
             parseRoom(lecture.id),
-            year,
+            streamIndex + 1,
+            suffix,
           ),
         )
       }
@@ -284,7 +368,8 @@ export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
             SEMINAR_W,
             SEMINAR_H,
             parseRoom(room.id),
-            year,
+            streamIndex + 1,
+            suffix,
           ),
         )
       })
@@ -309,6 +394,7 @@ export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
       COMMON_H,
       null,
       0,
+      0,
     )
     boxes.push(corridorBox)
   }
@@ -323,6 +409,7 @@ export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
       width,
       COMMON_H,
       null,
+      0,
       0,
     )
     boxes.push(gymBox)
@@ -344,7 +431,7 @@ export function buildLayout(rooms: ViewerRoom[]): CampusLayout {
     width,
     height,
     faculties,
-    years: suffixes.map((_, index) => index + 1),
+    streams,
     corridorBox,
     gymBox,
     gymSections,

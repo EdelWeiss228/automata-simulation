@@ -3774,6 +3774,12 @@ select:hover {
   fill: #263238;
 }
 
+.map-masters-title {
+  font-size: 21px;
+  font-weight: 750;
+  fill: #4f3d70;
+}
+
 .map-faculty-count {
   font-size: 14px;
   font-weight: 650;
@@ -3802,6 +3808,59 @@ select:hover {
 .map-faculty-hint {
   font-size: 11px;
   fill: #90a4ae;
+}
+
+.map-masters-caption {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  fill: #8e7ab4;
+}
+
+.map-masters-direction {
+  font-size: 11.5px;
+  fill: #6f5a96;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-master-card rect {
+  transition: filter 120ms ease;
+}
+
+.map-master-card:hover rect:first-of-type {
+  filter: brightness(0.98);
+}
+
+.map-master-direction {
+  font-size: 25px;
+  font-weight: 750;
+  fill: #4f3d70;
+}
+
+.map-master-faculty {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  fill: #8e7ab4;
+}
+
+.map-master-total {
+  font-size: 21px;
+  font-weight: 700;
+  fill: #4f3d70;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-master-cohort-label {
+  font-size: 12px;
+  fill: #6f5a96;
+}
+
+.map-master-value {
+  font-size: 12px;
+  font-weight: 650;
+  fill: #4f3d70;
+  font-variant-numeric: tabular-nums;
 }
 
 .map-faculty-heading {

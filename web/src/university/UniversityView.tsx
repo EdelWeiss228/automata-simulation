@@ -437,7 +437,10 @@ export default function UniversityView({
   }, [slotAuto, slotIndex])
 
   const groups = useMemo(() => distribute(viewer?.agents ?? []), [viewer])
-  const layout = useMemo(() => buildLayout(viewer?.rooms ?? []), [viewer])
+  const layout = useMemo(
+    () => buildLayout(viewer?.rooms ?? [], viewer?.start_year),
+    [viewer],
+  )
   const slot = SLOT_SEQUENCE[slotIndex] ?? SLOT_SEQUENCE[0]
   const placed = useMemo(() => {
     if (!viewer) return []

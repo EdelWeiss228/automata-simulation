@@ -3,7 +3,7 @@ import { emotionColor } from './emotions'
 import { buildFocusScene, placeFocusAgents } from './focus'
 import { buildInteractions, type InteractionLine } from './interactions'
 import type { CampusLayout, PlacedAgent, RoomBox, Slot } from './layout'
-import { roomLabel, slotLabel } from './layout'
+import { COHORTS, cohortKey, roomLabel, slotLabel } from './layout'
 import type { RelationEdge, ViewerAgent } from './types'
 
 interface CampusMapProps {
@@ -46,9 +46,11 @@ interface StageSize {
   height: number
 }
 
-type Level = 'campus' | 'faculty' | 'room'
-type YearFilter = 'all' | number
+type Level = 'campus' | 'faculty' | 'masters' | 'room'
+type CohortFilter = 'all' | string
 type KindFilter = 'all' | 'Lecture' | 'Seminar'
+
+const MASTER_DIRECTIONS = ['ММ', 'ПМ', 'ПО', 'ЭкМ', 'РМ', 'ГП']
 
 const ROOM_COLORS: Record<string, { fill: string; stroke: string }> = {
   Lecture: { fill: '#e3f2fd', stroke: '#2196f3' },
@@ -58,15 +60,23 @@ const ROOM_COLORS: Record<string, { fill: string; stroke: string }> = {
 }
 
 const OVERVIEW = { x: 24, y: 24, width: 1200, height: 700 }
-const OVERVIEW_CARD = { width: 212, height: 566, gap: 18, x: 24, y: 78 }
-const YEAR_CELL = { width: 340, height: 268, gapX: 18 }
+const OVERVIEW_CARD = { width: 180, height: 566, gap: 14, x: 24, y: 78 }
+const STREAM_CELL = { width: 340, height: 268, gapX: 18 }
 const FACULTY_ROW_GAP = 36
 const FACULTY_VIEW = {
   x: 42,
   y: 72,
   cols: 3,
-  width: 42 + 3 * YEAR_CELL.width + 2 * YEAR_CELL.gapX + 24,
-  height: 72 + 2 * YEAR_CELL.height + FACULTY_ROW_GAP + 24,
+  width: 42 + 3 * STREAM_CELL.width + 2 * STREAM_CELL.gapX + 24,
+  height: 72 + 2 * STREAM_CELL.height + FACULTY_ROW_GAP + 24,
+}
+const MASTER_CARD = { width: 340, height: 188, gapX: 18, gapY: 18 }
+const MASTERS_VIEW = {
+  x: 42,
+  y: 84,
+  cols: 3,
+  width: 42 + 3 * MASTER_CARD.width + 2 * MASTER_CARD.gapX + 24,
+  height: 84 + 2 * MASTER_CARD.height + MASTER_CARD.gapY + 24,
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -81,6 +91,16 @@ function contactsLabel(count: number): string {
     return `${count} контакта`
   }
   return `${count} контактов`
+}
+
+function mastersLabel(count: number): string {
+  const last = count % 10
+  const lastTwo = count % 100
+  if (last === 1 && lastTwo !== 11) return `${count} магистрант`
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
+    return `${count} магистранта`
+  }
+  return `${count} магистрантов`
 }
 
 function fitBounds(bounds: Bounds, aspect: number): ViewBox {
@@ -128,7 +148,7 @@ export default function CampusMap({
   const [level, setLevel] = useState<Level>('campus')
   const [faculty, setFaculty] = useState<string | null>(null)
   const [roomId, setRoomId] = useState<string | null>(null)
-  const [yearFilter, setYearFilter] = useState<YearFilter>('all')
+  const [cohortFilter, setCohortFilter] = useState<CohortFilter>('all')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [hover, setHover] = useState<HoverState | null>(null)
 
@@ -167,20 +187,20 @@ export default function CampusMap({
 
   const facultyDisplayBoxes = useMemo(() => {
     if (!faculty) return facultyBoxes
-    const yearOrigins = new Map<number, { x: number; y: number }>()
+    const streamOrigins = new Map<number, { x: number; y: number }>()
     for (const box of facultyBoxes) {
-      if (!yearOrigins.has(box.yearIndex)) {
-        yearOrigins.set(box.yearIndex, { x: box.x, y: box.y })
+      if (!streamOrigins.has(box.streamIndex)) {
+        streamOrigins.set(box.streamIndex, { x: box.x, y: box.y })
       }
     }
     return facultyBoxes.map((box) => {
-      const column = (box.yearIndex - 1) % FACULTY_VIEW.cols
-      const row = Math.floor((box.yearIndex - 1) / FACULTY_VIEW.cols)
+      const column = (box.streamIndex - 1) % FACULTY_VIEW.cols
+      const row = Math.floor((box.streamIndex - 1) / FACULTY_VIEW.cols)
       const cellX =
-        FACULTY_VIEW.x + column * (YEAR_CELL.width + YEAR_CELL.gapX)
+        FACULTY_VIEW.x + column * (STREAM_CELL.width + STREAM_CELL.gapX)
       const cellY =
-        FACULTY_VIEW.y + row * (YEAR_CELL.height + FACULTY_ROW_GAP)
-      const origin = yearOrigins.get(box.yearIndex)
+        FACULTY_VIEW.y + row * (STREAM_CELL.height + FACULTY_ROW_GAP)
+      const origin = streamOrigins.get(box.streamIndex)
       if (!origin) return box
       const dx = cellX - origin.x
       const dy = cellY - origin.y
@@ -228,6 +248,9 @@ export default function CampusMap({
     if (level === 'faculty') {
       return { x: 0, y: 0, width: FACULTY_VIEW.width, height: FACULTY_VIEW.height }
     }
+    if (level === 'masters') {
+      return { x: 0, y: 0, width: MASTERS_VIEW.width, height: MASTERS_VIEW.height }
+    }
     if (level === 'room' && focusScene) {
       return {
         x: 0,
@@ -245,14 +268,20 @@ export default function CampusMap({
   }, [aspect, levelBounds, stageSize.width])
 
   useEffect(() => {
-    if (faculty && !layout.faculties.includes(faculty)) {
+    if (
+      faculty &&
+      faculty !== 'masters' &&
+      !layout.faculties.includes(faculty)
+    ) {
       setFaculty(null)
       setLevel('campus')
       setRoomId(null)
     }
     if (roomId && !layout.byId.has(roomId)) {
       setRoomId(null)
-      setLevel(faculty ? 'faculty' : 'campus')
+      setLevel(
+        faculty === 'masters' ? 'masters' : faculty ? 'faculty' : 'campus',
+      )
     }
   }, [faculty, layout, roomId])
 
@@ -342,11 +371,24 @@ export default function CampusMap({
     setHover(null)
   }
 
-  function openFaculty(next: string) {
-    setFaculty(next)
-    setLevel('faculty')
+  function goFaculty() {
+    if (!faculty) {
+      goCampus()
+      return
+    }
+    setLevel(faculty === 'masters' ? 'masters' : 'faculty')
     setRoomId(null)
     setHover(null)
+  }
+
+  function openFaculty(next: string) {
+    setFaculty(next)
+    setLevel(next === 'masters' ? 'masters' : 'faculty')
+    setRoomId(null)
+    setHover(null)
+    if (next === 'masters' && cohortFilter.startsWith('b')) {
+      setCohortFilter('all')
+    }
   }
 
   function openRoom(box: RoomBox) {
@@ -359,13 +401,17 @@ export default function CampusMap({
   const filteredPlaced = useMemo(
     () =>
       placed.filter((item) => {
-        if (faculty && item.agent.faculty !== faculty) return false
-        if (yearFilter !== 'all' && item.agent.course_year !== yearFilter) {
+        if (faculty === 'masters') {
+          if (item.agent.degree !== 'Master') return false
+        } else if (faculty && item.agent.faculty !== faculty) {
+          return false
+        }
+        if (cohortFilter !== 'all' && cohortKey(item.agent) !== cohortFilter) {
           return false
         }
         return true
       }),
-    [faculty, placed, yearFilter],
+    [cohortFilter, faculty, placed],
   )
 
   const occupancy = useMemo(() => {
@@ -384,32 +430,126 @@ export default function CampusMap({
   const visibleFacultyBoxes = useMemo(
     () =>
       facultyDisplayBoxes.filter((box) => {
-        if (yearFilter !== 'all' && box.yearIndex !== yearFilter) return false
         if (kindFilter === 'Lecture' && box.room.kind !== 'Lecture') return false
         if (kindFilter === 'Seminar' && box.room.kind !== 'Seminar') return false
         return true
       }),
-    [facultyDisplayBoxes, kindFilter, yearFilter],
+    [facultyDisplayBoxes, kindFilter],
   )
 
-  const facultyStats = useMemo(() => {
-    return layout.faculties.map((name) => {
-      const boxes = academicBoxes.filter((box) => box.faculty === name)
-      const years = new Map<number, { agents: number; capacity: number }>()
-      for (const box of boxes) {
-        const current = years.get(box.yearIndex) ?? { agents: 0, capacity: 0 }
-        current.agents += occupancy.get(box.room.id)?.length ?? 0
-        current.capacity += box.room.capacity
-        years.set(box.yearIndex, current)
+  const scopeStats = useMemo(() => {
+    const byFaculty = new Map<string, ViewerAgent[]>()
+    const masters: ViewerAgent[] = []
+    for (const item of placed) {
+      const agent = item.agent
+      if (agent.degree === 'Master') {
+        masters.push(agent)
+      } else {
+        const list = byFaculty.get(agent.faculty) ?? []
+        list.push(agent)
+        byFaculty.set(agent.faculty, list)
       }
-      const agents = boxes.reduce(
-        (sum, box) => sum + (occupancy.get(box.room.id)?.length ?? 0),
-        0,
-      )
+    }
+
+    const facultyScopes = layout.faculties.map((name) => {
+      const agents = byFaculty.get(name) ?? []
+      const cohorts = new Map<string, number>()
+      for (const cohort of COHORTS) {
+        if (cohort.degree === 'Bachelor') cohorts.set(cohort.key, 0)
+      }
+      for (const agent of agents) {
+        const key = cohortKey(agent)
+        cohorts.set(key, (cohorts.get(key) ?? 0) + 1)
+      }
+      const boxes = academicBoxes.filter((box) => box.faculty === name)
       const capacity = boxes.reduce((sum, box) => sum + box.room.capacity, 0)
-      return { name, boxes, years, agents, capacity }
+      return {
+        key: name,
+        name,
+        kind: 'faculty' as const,
+        agents: agents.length,
+        capacity,
+        rooms: boxes.length,
+        cohorts,
+        directions: new Map<string, number>(),
+      }
     })
-  }, [academicBoxes, layout.faculties, occupancy])
+
+    const masterCohorts = new Map<string, number>()
+    for (const cohort of COHORTS) {
+      if (cohort.degree === 'Master') masterCohorts.set(cohort.key, 0)
+    }
+    const directions = new Map<string, number>()
+    for (const direction of MASTER_DIRECTIONS) directions.set(direction, 0)
+    for (const agent of masters) {
+      const cohort = cohortKey(agent)
+      masterCohorts.set(cohort, (masterCohorts.get(cohort) ?? 0) + 1)
+      const direction = agent.direction ?? '—'
+      directions.set(direction, (directions.get(direction) ?? 0) + 1)
+    }
+
+    return [
+      ...facultyScopes,
+      {
+        key: 'masters',
+        name: 'Магистратура',
+        kind: 'masters' as const,
+        agents: masters.length,
+        capacity: 0,
+        rooms: 0,
+        cohorts: masterCohorts,
+        directions,
+      },
+    ]
+  }, [academicBoxes, layout.faculties, placed])
+
+  const masterDirectionStats = useMemo(() => {
+    const rows = new Map<
+      string,
+      {
+        code: string
+        faculty: string
+        cohorts: Map<string, number>
+        total: number
+      }
+    >()
+    for (const code of MASTER_DIRECTIONS) {
+      rows.set(code, {
+        code,
+        faculty: '',
+        cohorts: new Map(
+          COHORTS.filter((c) => c.degree === 'Master').map(
+            (c) => [c.key, 0] as const,
+          ),
+        ),
+        total: 0,
+      })
+    }
+    for (const item of filteredPlaced) {
+      const agent = item.agent
+      if (agent.degree !== 'Master') continue
+      const code = agent.direction ?? '—'
+      let row = rows.get(code)
+      if (!row) {
+        row = {
+          code,
+          faculty: '',
+          cohorts: new Map(
+            COHORTS.filter((c) => c.degree === 'Master').map(
+              (c) => [c.key, 0] as const,
+            ),
+          ),
+          total: 0,
+        }
+        rows.set(code, row)
+      }
+      if (!row.faculty && agent.faculty) row.faculty = agent.faculty
+      row.total += 1
+      const key = cohortKey(agent)
+      row.cohorts.set(key, (row.cohorts.get(key) ?? 0) + 1)
+    }
+    return [...rows.values()]
+  }, [filteredPlaced])
 
   const focusAgents = focusedBox
     ? occupancy.get(focusedBox.room.id) ?? []
@@ -518,28 +658,31 @@ export default function CampusMap({
     return (
       <g>
         <text x={OVERVIEW.x + 4} y={34} className="map-overview-title">
-          КАМПУС · 5 ФАКУЛЬТЕТОВ
+          КАМПУС · 5 ФАКУЛЬТЕТОВ + МАГИСТРАТУРА
         </text>
         <text x={OVERVIEW.x + 4} y={56} className="map-overview-subtitle">
           {placed.length > 0
-            ? `${placed.length} агентов на местах · выберите факультет`
+            ? `${placed.length} агентов на местах · выберите факультет или магистратуру`
             : 'все агенты вне кампуса · выберите такт учебного дня'}
         </text>
-        {facultyStats.map((stat, index) => {
+        {scopeStats.map((stat, index) => {
           const x =
             OVERVIEW_CARD.x + index * (OVERVIEW_CARD.width + OVERVIEW_CARD.gap)
           const y = OVERVIEW_CARD.y
-          const years = layout.years
-          const maxYear = Math.max(
+          const masters = stat.kind === 'masters'
+          const cohorts = COHORTS.filter((cohort) =>
+            masters ? cohort.degree === 'Master' : cohort.degree === 'Bachelor',
+          )
+          const maxCohort = Math.max(
             1,
-            ...years.map((year) => stat.years.get(year)?.agents ?? 0),
+            ...cohorts.map((cohort) => stat.cohorts.get(cohort.key) ?? 0),
           )
           const active = stat.agents > 0
           return (
             <g
-              key={stat.name}
-              className="map-faculty-card"
-              onClick={() => openFaculty(stat.name)}
+              key={stat.key}
+              className={`map-faculty-card ${masters ? 'masters' : ''}`}
+              onClick={() => openFaculty(stat.key)}
             >
               <rect
                 x={x}
@@ -547,15 +690,15 @@ export default function CampusMap({
                 width={OVERVIEW_CARD.width}
                 height={OVERVIEW_CARD.height}
                 rx={12}
-                fill={active ? '#f7fbff' : '#fafafa'}
-                stroke={active ? '#7fb3d5' : '#cfd8dc'}
-                strokeWidth={active ? 2 : 1.2}
+                fill={masters ? '#faf8ff' : active ? '#f7fbff' : '#fafafa'}
+                stroke={masters ? '#9b86c9' : active ? '#7fb3d5' : '#cfd8dc'}
+                strokeWidth={masters || active ? 2 : 1.2}
               />
               <text
                 x={x + OVERVIEW_CARD.width / 2}
                 y={y + 42}
                 textAnchor="middle"
-                className="map-faculty-name"
+                className={masters ? 'map-masters-title' : 'map-faculty-name'}
               >
                 {stat.name}
               </text>
@@ -565,51 +708,99 @@ export default function CampusMap({
                 textAnchor="middle"
                 className="map-faculty-count"
               >
-                {stat.agents} / {stat.capacity}
+                {masters
+                  ? mastersLabel(stat.agents)
+                  : `${stat.agents} / ${stat.capacity}`}
               </text>
-              {years.map((year, yearIndex) => {
-                const data = stat.years.get(year) ?? { agents: 0, capacity: 0 }
-                const ratio = Math.min(1, data.agents / Math.max(1, data.capacity))
-                const barY = y + 100 + yearIndex * 78
+              {cohorts.map((cohort, cohortIndex) => {
+                const count = stat.cohorts.get(cohort.key) ?? 0
+                const ratio = Math.min(1, count / maxCohort)
+                const barY = y + 96 + cohortIndex * 62
                 return (
-                  <g key={year}>
-                    <text x={x + 18} y={barY + 12} className="map-faculty-year">
-                      {year} курс
+                  <g key={cohort.key}>
+                    <text x={x + 14} y={barY + 11} className="map-faculty-year">
+                      {cohort.shortLabel}
                     </text>
                     <rect
-                      x={x + 82}
+                      x={x + 64}
                       y={barY}
-                      width={112}
-                      height={14}
-                      rx={7}
+                      width={78}
+                      height={12}
+                      rx={6}
                       fill="#e8eef3"
                     />
                     <rect
-                      x={x + 82}
+                      x={x + 64}
                       y={barY}
-                      width={112 * ratio}
-                      height={14}
-                      rx={7}
-                      fill={ratio > 0.75 ? '#2e86c1' : '#7fb3d5'}
+                      width={78 * ratio}
+                      height={12}
+                      rx={6}
+                      fill={
+                        masters
+                          ? ratio > 0.75
+                            ? '#6f4fa3'
+                            : '#a58ac9'
+                          : ratio > 0.75
+                            ? '#2e86c1'
+                            : '#7fb3d5'
+                      }
                     />
                     <text
-                      x={x + OVERVIEW_CARD.width - 18}
-                      y={barY + 12}
+                      x={x + OVERVIEW_CARD.width - 14}
+                      y={barY + 11}
                       textAnchor="end"
                       className="map-faculty-value"
                     >
-                      {data.agents}
+                      {count}
                     </text>
                   </g>
                 )
               })}
+              {masters && (
+                <g>
+                  <text
+                    x={x + 14}
+                    y={y + 226}
+                    className="map-masters-caption"
+                  >
+                    НАПРАВЛЕНИЯ
+                  </text>
+                  {stat.agents > 0 ? (
+                    [...stat.directions.entries()]
+                      .filter(([, count]) => count > 0)
+                      .sort(([left], [right]) => left.localeCompare(right))
+                      .map(([direction, count], directionIndex) => {
+                        const column = directionIndex % 2
+                        const row = Math.floor(directionIndex / 2)
+                        return (
+                          <text
+                            key={direction}
+                            x={x + 14 + column * 82}
+                            y={y + 250 + row * 30}
+                            className="map-masters-direction"
+                          >
+                            {direction} · {count}
+                          </text>
+                        )
+                      })
+                  ) : (
+                    <text
+                      x={x + 14}
+                      y={y + 250}
+                      className="map-masters-direction"
+                    >
+                      магистрантов нет
+                    </text>
+                  )}
+                </g>
+              )}
               <text
                 x={x + OVERVIEW_CARD.width / 2}
                 y={y + OVERVIEW_CARD.height - 42}
                 textAnchor="middle"
                 className="map-faculty-open"
               >
-                Открыть факультет →
+                {masters ? 'Открыть магистратуру →' : 'Открыть факультет →'}
               </text>
               <text
                 x={x + OVERVIEW_CARD.width / 2}
@@ -617,38 +808,42 @@ export default function CampusMap({
                 textAnchor="middle"
                 className="map-faculty-hint"
               >
-                {stat.boxes.length} аудиторий · {maxYear} макс. в курсе
+                {masters
+                  ? stat.agents > 0
+                    ? '6 направлений · 2 курса'
+                    : 'магистратура не набрана'
+                  : `${stat.rooms} аудиторий · 4 курса`}
               </text>
             </g>
           )
         })}
       </g>
     )
-  }, [facultyStats, layout.years, placed.length])
+  }, [openFaculty, placed.length, scopeStats])
 
   const facultyLayer = useMemo(() => {
     return (
       <g>
         {faculty && (
           <text x={FACULTY_VIEW.x} y={30} className="map-faculty-heading">
-            ФАКУЛЬТЕТ {faculty} · 5 КУРСОВ
+            ФАКУЛЬТЕТ {faculty} · 5 НАБОРОВ
           </text>
         )}
-        {layout.years.map((year) => {
-          const column = (year - 1) % FACULTY_VIEW.cols
-          const row = Math.floor((year - 1) / FACULTY_VIEW.cols)
+        {layout.streams.map((stream) => {
+          const column = (stream.index - 1) % FACULTY_VIEW.cols
+          const row = Math.floor((stream.index - 1) / FACULTY_VIEW.cols)
           const cellX =
-            FACULTY_VIEW.x + column * (YEAR_CELL.width + YEAR_CELL.gapX)
+            FACULTY_VIEW.x + column * (STREAM_CELL.width + STREAM_CELL.gapX)
           const cellY =
-            FACULTY_VIEW.y + row * (YEAR_CELL.height + FACULTY_ROW_GAP)
+            FACULTY_VIEW.y + row * (STREAM_CELL.height + FACULTY_ROW_GAP)
           return (
             <text
-              key={`year-${year}`}
+              key={`stream-${stream.suffix}`}
               x={cellX + 2}
               y={cellY - 9}
               className="map-year-label"
             >
-              {year} курс
+              набор {stream.enrollmentYear}
             </text>
           )
         })}
@@ -657,12 +852,14 @@ export default function CampusMap({
           const count = occupancyOf(box)
           const ratio = Math.min(1, count / Math.max(1, box.room.capacity))
           const active = count > 0
+          const dimmed = cohortFilter !== 'all' && !active
           const x = box.x
           const y = box.y
           return (
             <g
               key={box.room.id}
               className="map-room"
+              opacity={dimmed ? 0.38 : 1}
               onClick={(event) => {
                 event.stopPropagation()
                 if (movedRef.current) {
@@ -723,7 +920,133 @@ export default function CampusMap({
         })}
       </g>
     )
-  }, [faculty, layout.years, occupancy, visibleFacultyBoxes])
+  }, [cohortFilter, faculty, layout.streams, occupancy, visibleFacultyBoxes])
+
+  const mastersLayer = useMemo(() => {
+    const maxTotal = Math.max(
+      1,
+      ...masterDirectionStats.map((row) => row.total),
+    )
+    const masterCohorts = COHORTS.filter((cohort) => cohort.degree === 'Master')
+    const activeCohort = COHORTS.find((cohort) => cohort.key === cohortFilter)
+    return (
+      <g>
+        <text x={MASTERS_VIEW.x} y={30} className="map-faculty-heading">
+          МАГИСТРАТУРА · 6 НАПРАВЛЕНИЙ
+        </text>
+        <text x={MASTERS_VIEW.x} y={54} className="map-overview-subtitle">
+          {mastersLabel(filteredPlaced.length)} на местах ·{' '}
+          {activeCohort ? activeCohort.label : '2 курса'} · магистранты
+          занимаются в аудиториях всех факультетов
+        </text>
+        {masterDirectionStats.map((row, index) => {
+          const column = index % MASTERS_VIEW.cols
+          const rowIndex = Math.floor(index / MASTERS_VIEW.cols)
+          const x =
+            MASTERS_VIEW.x +
+            column * (MASTER_CARD.width + MASTER_CARD.gapX)
+          const y =
+            MASTERS_VIEW.y +
+            rowIndex * (MASTER_CARD.height + MASTER_CARD.gapY)
+          const ratio = Math.min(1, row.total / maxTotal)
+          return (
+            <g key={row.code} className="map-master-card">
+              <rect
+                x={x}
+                y={y}
+                width={MASTER_CARD.width}
+                height={MASTER_CARD.height}
+                rx={10}
+                fill="#fbf9ff"
+                stroke="#cbbde4"
+                strokeWidth={1.5}
+              />
+              <text
+                x={x + 20}
+                y={y + 42}
+                className="map-master-direction"
+              >
+                {row.code}
+              </text>
+              {row.faculty && (
+                <text
+                  x={x + MASTER_CARD.width - 20}
+                  y={y + 30}
+                  textAnchor="end"
+                  className="map-master-faculty"
+                >
+                  факультет {row.faculty}
+                </text>
+              )}
+              <text
+                x={x + MASTER_CARD.width - 20}
+                y={y + 56}
+                textAnchor="end"
+                className="map-master-total"
+              >
+                {row.total}
+              </text>
+              <rect
+                x={x + 20}
+                y={y + 72}
+                width={MASTER_CARD.width - 40}
+                height={8}
+                rx={4}
+                fill="#ece5f6"
+              />
+              <rect
+                x={x + 20}
+                y={y + 72}
+                width={(MASTER_CARD.width - 40) * ratio}
+                height={8}
+                rx={4}
+                fill="#8d6bb8"
+              />
+              {masterCohorts.map((cohort, cohortIndex) => {
+                const count = row.cohorts.get(cohort.key) ?? 0
+                const barY = y + 102 + cohortIndex * 38
+                return (
+                  <g key={cohort.key}>
+                    <text
+                      x={x + 20}
+                      y={barY + 12}
+                      className="map-master-cohort-label"
+                    >
+                      {cohort.shortLabel}
+                    </text>
+                    <rect
+                      x={x + 92}
+                      y={barY + 2}
+                      width={170}
+                      height={10}
+                      rx={5}
+                      fill="#efeaf7"
+                    />
+                    <rect
+                      x={x + 92}
+                      y={barY + 2}
+                      width={170 * Math.min(1, count / Math.max(1, row.total))}
+                      height={10}
+                      rx={5}
+                      fill={cohort.key === 'm1' ? '#8d6bb8' : '#b9a4d6'}
+                    />
+                    <text
+                      x={x + MASTER_CARD.width - 20}
+                      y={barY + 12}
+                      textAnchor="end"
+                      className="map-master-value"
+                    >
+                      {count}
+                    </text>
+                  </g>
+                )
+              })}
+            </g>
+          )
+        })}
+      </g>
+    )
+  }, [cohortFilter, filteredPlaced.length, masterDirectionStats])
 
   const roomLayer = useMemo(() => {
     if (!focusScene) return null
@@ -954,11 +1277,13 @@ export default function CampusMap({
   const contextLabel =
     level === 'campus'
       ? 'обзор факультетов'
-      : level === 'faculty'
-        ? `факультет ${faculty ?? ''}`
-        : focusedBox
-          ? roomLabel(focusedBox.room.id)
-          : 'аудитория'
+      : level === 'masters'
+        ? 'магистратура'
+        : level === 'faculty'
+          ? `факультет ${faculty ?? ''}`
+          : focusedBox
+            ? roomLabel(focusedBox.room.id)
+            : 'аудитория'
 
   return (
     <div className="uni-map-pane">
@@ -975,7 +1300,7 @@ export default function CampusMap({
                       : contactsLabel(contactCount)
                     : 'связи скрыты'
                 }`
-              : `${placed.length} на местах`}
+              : `${level === 'masters' ? filteredPlaced.length : placed.length} на местах`}
           </span>
         </div>
         <div className="uni-map-tools">
@@ -1028,13 +1353,12 @@ export default function CampusMap({
             <>
               <span>/</span>
               <button
-                className={level === 'faculty' ? 'active' : ''}
-                onClick={() => {
-                  setLevel('faculty')
-                  setRoomId(null)
-                }}
+                className={
+                  level === 'faculty' || level === 'masters' ? 'active' : ''
+                }
+                onClick={goFaculty}
               >
-                {faculty}
+                {faculty === 'masters' ? 'Магистратура' : faculty}
               </button>
             </>
           )}
@@ -1047,7 +1371,7 @@ export default function CampusMap({
         </nav>
         <div className="uni-map-filter-controls">
           <label>
-            Факультет
+            Раздел
             <select
               value={faculty ?? 'all'}
               onChange={(event) => {
@@ -1060,29 +1384,58 @@ export default function CampusMap({
               }}
             >
               <option value="all">все</option>
-              {layout.faculties.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
+              <optgroup label="Факультеты">
+                {layout.faculties.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Магистратура">
+                <option value="masters">Магистратура</option>
+              </optgroup>
             </select>
           </label>
           <label>
-            Курс
+            Когорта
             <select
-              value={yearFilter}
+              value={cohortFilter}
               disabled={level === 'campus'}
-              onChange={(event) => {
-                const value = event.target.value
-                setYearFilter(value === 'all' ? 'all' : Number(value))
-              }}
+              onChange={(event) => setCohortFilter(event.target.value)}
             >
               <option value="all">все</option>
-              {layout.years.map((year) => (
-                <option key={year} value={year}>
-                  {year}
-                </option>
-              ))}
+              {level === 'masters' ? (
+                <optgroup label="Магистратура">
+                  {COHORTS.filter(
+                    (cohort) => cohort.degree === 'Master',
+                  ).map((cohort) => (
+                    <option key={cohort.key} value={cohort.key}>
+                      {cohort.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : (
+                <>
+                  <optgroup label="Бакалавриат">
+                    {COHORTS.filter(
+                      (cohort) => cohort.degree === 'Bachelor',
+                    ).map((cohort) => (
+                      <option key={cohort.key} value={cohort.key}>
+                        {cohort.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Магистратура">
+                    {COHORTS.filter(
+                      (cohort) => cohort.degree === 'Master',
+                    ).map((cohort) => (
+                      <option key={cohort.key} value={cohort.key}>
+                        {cohort.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                </>
+              )}
             </select>
           </label>
           <label>
@@ -1090,7 +1443,9 @@ export default function CampusMap({
             <select
               value={kindFilter}
               disabled={level !== 'faculty'}
-              onChange={(event) => setKindFilter(event.target.value as KindFilter)}
+              onChange={(event) =>
+                setKindFilter(event.target.value as KindFilter)
+              }
             >
               <option value="all">все</option>
               <option value="Lecture">лекции</option>
@@ -1128,7 +1483,8 @@ export default function CampusMap({
             fill="#ffffff"
           />
           {level === 'campus' && campusLayer}
-          {level === 'faculty' && facultyLayer}
+          {level === 'faculty' && faculty !== 'masters' && facultyLayer}
+          {level === 'masters' && mastersLayer}
           {level === 'room' && (
             <>
               {roomLayer}
