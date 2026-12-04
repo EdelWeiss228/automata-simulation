@@ -3881,6 +3881,53 @@ select:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.map-direction-note {
+  font-size: 11.5px;
+  fill: #8e7ab4;
+}
+
+.map-direction-section {
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  fill: #4f3d70;
+}
+
+.map-direction-subtitle {
+  font-size: 12px;
+  fill: #78909c;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-direction-room {
+  cursor: pointer;
+}
+
+.map-direction-room:hover rect {
+  filter: brightness(0.98);
+}
+
+.map-direction-room-name {
+  font-size: 13px;
+  font-weight: 650;
+  fill: #37474f;
+  pointer-events: none;
+}
+
+.map-direction-room-count {
+  font-size: 12px;
+  font-weight: 650;
+  fill: #6f4fa3;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.map-direction-room-mix {
+  font-size: 11px;
+  fill: #78909c;
+  pointer-events: none;
+}
+
 .map-faculty-heading {
   font-size: 19px;
   font-weight: 750;
