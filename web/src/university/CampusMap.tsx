@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { emotionColor } from './emotions'
 import { buildFocusScene, placeFocusAgents } from './focus'
-import { buildInteractions, type InteractionLine } from './interactions'
+import {
+  buildInteractions,
+  traceInteractionLines,
+  type InteractionLine,
+} from './interactions'
 import type { CampusLayout, PlacedAgent, RoomBox, Slot } from './layout'
 import { COHORTS, cohortKey, roomLabel, slotLabel } from './layout'
-import type { RelationEdge, ViewerAgent } from './types'
+import type { RelationEdge, TraceContact, ViewerAgent } from './types'
 
 interface CampusMapProps {
   layout: CampusLayout
   placed: PlacedAgent[]
   selected: ViewerAgent | null
   graphEdges: RelationEdge[] | null
+  traceContacts: TraceContact[] | null
   showRelations: boolean
   onToggleRelations: () => void
   focusKey: string
@@ -119,6 +124,7 @@ export default function CampusMap({
   placed,
   selected,
   graphEdges,
+  traceContacts,
   showRelations,
   onToggleRelations,
   focusKey,
@@ -415,13 +421,13 @@ export default function CampusMap({
   )
 
   const occupancy = useMemo(() => {
-    const map = new Map<string, ViewerAgent[]>()
+    const map = new Map<string, PlacedAgent[]>()
     for (const item of filteredPlaced) {
       const list = map.get(item.roomId)
       if (list) {
-        list.push(item.agent)
+        list.push(item)
       } else {
-        map.set(item.roomId, [item.agent])
+        map.set(item.roomId, [item])
       }
     }
     return map
@@ -559,17 +565,25 @@ export default function CampusMap({
     [focusAgents, focusScene],
   )
 
-  const interactionLines = useMemo(
-    () =>
-      showRelations && focusedBox
-        ? buildInteractions(
-            focusPlaced,
-            graphEdges,
-            `${focusKey}:${focusedBox.room.id}`,
-          )
-        : [],
-    [focusKey, focusPlaced, focusedBox, graphEdges, showRelations],
-  )
+  const exactContacts = traceContacts !== null
+  const interactionLines = useMemo(() => {
+    if (!showRelations || !focusedBox) return []
+    if (traceContacts !== null) {
+      return traceInteractionLines(focusPlaced, traceContacts)
+    }
+    return buildInteractions(
+      focusPlaced,
+      graphEdges,
+      `${focusKey}:${focusedBox.room.id}`,
+    )
+  }, [
+    focusKey,
+    focusPlaced,
+    focusedBox,
+    graphEdges,
+    showRelations,
+    traceContacts,
+  ])
 
   const relationLines = useMemo(() => {
     const selectedId = selected?.stable_id
@@ -1295,9 +1309,9 @@ export default function CampusMap({
             {level === 'room'
               ? `${focusPlaced.length} агентов · ${
                   showRelations
-                    ? graphEdges === null
-                      ? 'связи загружаются'
-                      : contactsLabel(contactCount)
+                    ? exactContacts || graphEdges !== null
+                      ? contactsLabel(contactCount)
+                      : 'связи загружаются'
                     : 'связи скрыты'
                 }`
               : `${level === 'masters' ? filteredPlaced.length : placed.length} на местах`}

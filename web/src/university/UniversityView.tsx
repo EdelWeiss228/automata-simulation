@@ -9,16 +9,19 @@ import {
   SLOT_SEQUENCE,
   buildLayout,
   placeAgents,
+  placeTraceAgents,
   slotKey,
   slotLabel,
   type Slot,
 } from './layout'
 import type {
+  DayTrace,
   RelationEdge,
   RelationGraphResponse,
   RelationsResponse,
   SessionInfo,
   SessionResponse,
+  TraceResponse,
   ViewerAgent,
   ViewerCalendarDay,
   ViewerResponse,
@@ -185,6 +188,11 @@ export default function UniversityView({
   const [relationsError, setRelationsError] = useState('')
   const [graph, setGraph] = useState<RelationEdge[] | null>(null)
   const [graphError, setGraphError] = useState('')
+  const [trace, setTrace] = useState<DayTrace | null>(null)
+  const [traceState, setTraceState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
+    'idle',
+  )
+  const [traceError, setTraceError] = useState('')
   const [focusedRoom, setFocusedRoom] = useState<string | null>(null)
   const [zoomPercent, setZoomPercent] = useState(100)
   const [builderOpen, setBuilderOpen] = useState(false)
@@ -352,9 +360,52 @@ export default function UniversityView({
     : runKey
       ? `/api/runs/${encodeURIComponent(runKey)}`
       : ''
+  const sessionId = session?.id ?? null
+  const viewedDay = viewer?.days_completed ?? null
+
+  useEffect(() => {
+    if (!sessionId || viewedDay === null) {
+      setTrace(null)
+      setTraceState('idle')
+      setTraceError('')
+      return
+    }
+    let cancelled = false
+    setTrace(null)
+    setTraceState('loading')
+    setTraceError('')
+    void (async () => {
+      try {
+        const data = await api<TraceResponse>(
+          `/api/sessions/${encodeURIComponent(sessionId)}/trace?day=${viewedDay}`,
+        )
+        if (cancelled) return
+        if (data.trace.day !== viewedDay) {
+          throw new Error(
+            `сервер вернул trace дня ${data.trace.day} вместо ${viewedDay}`,
+          )
+        }
+        setTrace(data.trace)
+        setTraceState('ready')
+      } catch (caught) {
+        if (cancelled) return
+        setTrace(null)
+        setTraceState('error')
+        setTraceError(caught instanceof Error ? caught.message : String(caught))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId, tokenRevision, viewedDay])
 
   useEffect(() => {
     if (!showRelations || !viewer || !sourceBase || !focusedRoom) {
+      setGraph(null)
+      setGraphError('')
+      return
+    }
+    if (traceState === 'ready' || traceState === 'loading') {
       setGraph(null)
       setGraphError('')
       return
@@ -384,7 +435,7 @@ export default function UniversityView({
     return () => {
       cancelled = true
     }
-  }, [focusedRoom, sourceBase, showRelations, viewer])
+  }, [focusedRoom, sourceBase, showRelations, traceState, viewer])
 
   useEffect(() => {
     if (!selected || !showRelations || !viewer || !sourceBase) {
@@ -442,8 +493,20 @@ export default function UniversityView({
     [viewer],
   )
   const slot = SLOT_SEQUENCE[slotIndex] ?? SLOT_SEQUENCE[0]
+  const slotId = slotIndex + 1
+  const traceReady = traceState === 'ready' && trace !== null
+  const traceSlot = traceReady
+    ? (trace.slots.find((item) => item.slot_id === slotId) ?? null)
+    : null
+  const traceContacts = traceReady ? (traceSlot?.contacts ?? []) : null
   const placed = useMemo(() => {
     if (!viewer) return []
+    // While the exact trace is being replayed, showing the schedule-based
+    // approximation would briefly put agents in the wrong seats.
+    if (session && traceState !== 'ready' && traceState !== 'error') return []
+    if (traceReady) {
+      return placeTraceAgents(layout, viewer.agents, traceSlot?.rooms ?? [])
+    }
     return placeAgents(
       layout,
       groups,
@@ -452,7 +515,17 @@ export default function UniversityView({
       slot,
       viewer.is_sunday,
     )
-  }, [groups, layout, slot, viewer, weekday])
+  }, [
+    groups,
+    layout,
+    session,
+    slot,
+    traceReady,
+    traceSlot,
+    traceState,
+    viewer,
+    weekday,
+  ])
 
   const activeRun = runs.find((run) => run.directory === runKey) ?? null
   const statsRun = !session || session.kind === 'history' ? activeRun : null
@@ -720,7 +793,8 @@ export default function UniversityView({
               placed={placed}
               selected={selected}
               graphEdges={graph}
-              showRelations={showRelations && viewer.agents_total <= 3_000}
+              traceContacts={traceContacts}
+              showRelations={showRelations}
               onToggleRelations={() => setShowRelations((value) => !value)}
               focusKey={`${sourceBase}:${viewer.days_completed}:${slotKey(slot)}:${weekday}`}
               slot={slot}
@@ -783,14 +857,27 @@ export default function UniversityView({
                 </strong>
               </span>
             </div>
-            {graphError && <div className="uni-relations-error">{graphError}</div>}
-            {viewer.agents_total > 3_000 && showRelations && (
-              <div className="uni-relations-note">
-                На карте показаны только счётчики: полный граф для{' '}
-                {viewer.agents_total.toLocaleString('ru-RU')} агентов отключён,
-                личные связи доступны в карточке.
+            {traceError && session && (
+              <div className="uni-relations-error">
+                Точная рассадка недоступна: {traceError}. Показана
+                приблизительная схема по расписанию.
               </div>
             )}
+            {traceState === 'loading' && session && (
+              <div className="uni-relations-note">
+                Восстанавливаю точные места и контакты такта из replay дня…
+              </div>
+            )}
+            {graphError && <div className="uni-relations-error">{graphError}</div>}
+            {viewer.agents_total > 3_000 &&
+              showRelations &&
+              (!session || traceState === 'error') && (
+                <div className="uni-relations-note">
+                  На карте показаны только счётчики: полный граф для{' '}
+                  {viewer.agents_total.toLocaleString('ru-RU')} агентов
+                  отключён, личные связи доступны в карточке.
+                </div>
+              )}
 
             <div className="uni-slot-grid">
               {SLOT_SEQUENCE.map((item, index) => (
@@ -835,8 +922,11 @@ export default function UniversityView({
                 )}
                 {showRelations && relations && (
                   <div className="uni-relations-note">
-                    У агента {relations.relations.length} связей; на карте —
-                    контакты текущего такта, полный список — в карточке.
+                    У агента {relations.relations.length} связей; на карте —{' '}
+                    {traceReady
+                      ? 'точные контакты текущего такта'
+                      : 'приблизительные контакты текущего такта'}
+                    , полный список — в карточке.
                   </div>
                 )}
               </div>
@@ -953,8 +1043,13 @@ export default function UniversityView({
                 <i className="failure" /> неудача
               </span>
               <em>
-                цвет — результат контакта; связи строятся по рассадке текущего
-                такта
+                {traceReady
+                  ? 'цвет — реальный результат контакта; места и связи восстановлены replay’ем дня'
+                  : session
+                    ? traceState === 'loading'
+                      ? 'восстанавливаю точную рассадку такта…'
+                      : 'точная рассадка недоступна — показана схема по расписанию'
+                    : 'приблизительная схема: для точных мест нужна история прогона'}
               </em>
             </div>
 

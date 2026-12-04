@@ -31,7 +31,7 @@ pub use population::{
     master_direction_for_faculty, master_group_count, master_group_id,
     parent_faculty_for_direction, year_suffix,
 };
-pub use runtime::{AgentStatus, University, UniversityConfig, UniversityDay};
+pub use runtime::{AgentStatus, SlotTrace, University, UniversityConfig, UniversityDay};
 pub use schedule::{
     DAY_SLOTS, DaySlot, PAIRS_PER_DAY, PairRoom, ScheduleBook, WEEKDAYS, WeekSchedule,
 };

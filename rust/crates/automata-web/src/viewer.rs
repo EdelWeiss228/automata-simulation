@@ -8,9 +8,9 @@
 use std::fs;
 use std::path::Path;
 
-use automata_core::{ArchetypeKind, Degree, EmotionAxis, RelationAxis};
+use automata_core::{ArchetypeKind, Degree, EmotionAxis, Outcome, RelationAxis};
 use automata_io::Manifest;
-use automata_university::{AgentStatus, Calendar, RoomKind, University};
+use automata_university::{AgentStatus, Calendar, RoomKind, SlotTrace, University};
 
 use crate::json;
 
@@ -65,6 +65,68 @@ fn status_key(status: AgentStatus) -> &'static str {
         AgentStatus::Break => "Break",
         AgentStatus::Gym => "Gym",
     }
+}
+
+fn outcome_key(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Success => "success",
+        Outcome::Refusal => "refusal",
+        Outcome::Failure => "failure",
+    }
+}
+
+/// Exact seats and contacts of one replayed day.  `rooms` points from a room
+/// id to `[seat, stable_id]` pairs; `contacts` contains only the agents that
+/// actually met in the simulation, not a reconstruction from schedule order.
+pub fn trace_json_from_university(
+    university: &University,
+    day: u32,
+    slots: &[SlotTrace],
+) -> String {
+    let mut slots_json = Vec::with_capacity(slots.len());
+    for slot in slots {
+        let rooms: Vec<String> = slot
+            .rooms
+            .iter()
+            .map(|(room, map)| {
+                let seats: Vec<String> = map
+                    .occupied()
+                    .map(|(seat, index)| format!("[{},{}]", seat, university.stable_id(index)))
+                    .collect();
+                format!(
+                    "{{{},{}}}",
+                    json::field("room", &json::string(room)),
+                    json::field("seats", &format!("[{}]", seats.join(",")))
+                )
+            })
+            .collect();
+        let contacts: Vec<String> = slot
+            .interactions
+            .iter()
+            .map(|event| {
+                format!(
+                    "{{{},{},{}}}",
+                    json::field(
+                        "from",
+                        &university.stable_id(event.from.index()).to_string()
+                    ),
+                    json::field("to", &university.stable_id(event.to.index()).to_string()),
+                    json::field("outcome", &json::string(outcome_key(event.outcome)))
+                )
+            })
+            .collect();
+        slots_json.push(format!(
+            "{{{},{},{}}}",
+            json::field("slot_id", &slot.slot_id.to_string()),
+            json::field("rooms", &format!("[{}]", rooms.join(","))),
+            json::field("contacts", &format!("[{}]", contacts.join(",")))
+        ));
+    }
+    format!(
+        "{{\"trace\":{{{},{}}}}}",
+        json::field("day", &day.to_string()),
+        json::field("slots", &format!("[{}]", slots_json.join(",")))
+    )
 }
 
 fn init_key(university: &University) -> &'static str {

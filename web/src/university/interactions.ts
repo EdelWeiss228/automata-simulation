@@ -1,5 +1,5 @@
 import type { PlacedAgent } from './layout'
-import type { RelationEdge } from './types'
+import type { RelationEdge, TraceContact } from './types'
 
 export type InteractionOutcome = 'success' | 'refusal' | 'failure'
 
@@ -139,12 +139,48 @@ function outcomeFor(
   return resultDraw < 0.5 ? 'success' : 'failure'
 }
 
+/// Converts the contacts recorded by the simulation into map lines.  This is
+/// the exact path: both endpoints and the outcome come from the replayed day,
+/// not from a reconstruction over the visual seating.
+export function traceInteractionLines(
+  placed: PlacedAgent[],
+  contacts: TraceContact[],
+): InteractionLine[] {
+  if (placed.length < 2 || contacts.length === 0) return []
+  const byStable = new Map(placed.map((item) => [item.agent.stable_id, item]))
+  const seen = new Set<string>()
+  const lines: InteractionLine[] = []
+  for (const contact of contacts) {
+    const first = byStable.get(contact.from)
+    const second = byStable.get(contact.to)
+    if (!first || !second) continue
+    const key = pairKey(contact.from, contact.to)
+    if (seen.has(key)) continue
+    seen.add(key)
+    lines.push({
+      key: `${contact.from}-${contact.to}`,
+      from: contact.from,
+      to: contact.to,
+      x1: first.x,
+      y1: first.y,
+      x2: second.x,
+      y2: second.y,
+      outcome: contact.outcome,
+      color: OUTCOME_COLORS[contact.outcome],
+      width: 1.3,
+      opacity: 0.85,
+    })
+  }
+  return lines
+}
+
 /// Reconstructs one slot of contacts from the current seating.
 ///
 /// This follows v2 `_interact_in_room`: occupied seats are shuffled, a seed
 /// seat collects its four-way neighbours, and a temperature-softmax picks a
 /// group until STOP.  Every pair in the group is a contact, so the drawn edges
-/// are local by construction and no edge crosses the auditorium.
+/// are local by construction and no edge crosses the auditorium.  Used only
+/// for snapshots without exact trace history.
 export function buildInteractions(
   placed: PlacedAgent[],
   graphEdges: RelationEdge[] | null,

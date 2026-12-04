@@ -205,7 +205,7 @@ pub fn route(config: &WebConfig, request: &Request) -> Response {
         return sessions_list(config);
     }
     if let Some(rest) = path.strip_prefix("/api/sessions/") {
-        return session_get(config, rest);
+        return session_get(config, rest, request);
     }
     if let Some(rest) = path.strip_prefix("/api/runs/") {
         return run_route(config, rest);
@@ -325,7 +325,7 @@ fn sessions_list(config: &WebConfig) -> Response {
     }
 }
 
-fn session_get(config: &WebConfig, rest: &str) -> Response {
+fn session_get(config: &WebConfig, rest: &str, request: &Request) -> Response {
     let (id, suffix) = match rest.split_once('/') {
         Some((id, suffix)) => (id, Some(suffix)),
         None => (rest, None),
@@ -342,6 +342,16 @@ fn session_get(config: &WebConfig, rest: &str) -> Response {
         None => Response::json(200, session.to_json()),
         Some("viewer") => Response::json(200, session.viewer_json()),
         Some("graph") => Response::json(200, session.graph_json()),
+        Some("trace") => {
+            let day = request
+                .query_param("day")
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or_else(|| session.day());
+            match session.trace_json(day) {
+                Ok(body) => Response::json(200, body),
+                Err(error) => error_json(500, &error),
+            }
+        }
         Some(rest) => {
             if let Some(stable) = rest.strip_prefix("relations/") {
                 let stable = crate::http::percent_decode(stable);
@@ -801,6 +811,46 @@ mod tests {
     }
 
     #[test]
+    fn session_trace_returns_real_seats_and_contacts() {
+        let (config, root) = config_with_run();
+        let mut create = request("POST", "/api/demo");
+        create.body = br#"{"total_bac":100,"total_mag":20,"days":4,"seed":7}"#.to_vec();
+        let created = route(&config, &create);
+        assert_eq!(created.status, 200);
+        let body = String::from_utf8_lossy(&created.body);
+        let id = body
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("session id")
+            .to_string();
+
+        let mut step = request("POST", &format!("/api/sessions/{id}/step"));
+        step.body = br#"{"day":2}"#.to_vec();
+        assert_eq!(route(&config, &step).status, 200);
+
+        let mut trace_request = request("GET", &format!("/api/sessions/{id}/trace"));
+        trace_request.query = Some("day=2".to_string());
+        let trace = route(&config, &trace_request);
+        assert_eq!(trace.status, 200);
+        let body = String::from_utf8_lossy(&trace.body);
+        crate::json::Value::parse(&body).expect("trace response must be valid JSON");
+        assert!(body.contains("\"trace\":{\"day\":2,\"slots\":["));
+        assert!(body.contains("\"slot_id\":1"));
+        assert!(body.contains("\"rooms\":[{"));
+        assert!(body.contains("\"contacts\":["));
+        assert!(!body.contains("\"slots\":[]"));
+
+        let mut sunday_request = request("GET", &format!("/api/sessions/{id}/trace"));
+        sunday_request.query = Some("day=1".to_string());
+        let sunday = route(&config, &sunday_request);
+        assert_eq!(sunday.status, 200);
+        assert!(String::from_utf8_lossy(&sunday.body).contains("\"slots\":[]"));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn history_session_reads_exact_days() {
         let root = temporary_directory("history");
         let data = root.join("v3");
@@ -864,6 +914,16 @@ mod tests {
         let forwarded = route(&config, &forward);
         assert_eq!(forwarded.status, 200);
         assert!(String::from_utf8_lossy(&forwarded.body).contains("\"day\":4"));
+
+        let mut trace_request = request("GET", &format!("/api/sessions/{id}/trace"));
+        trace_request.query = Some("day=3".to_string());
+        let trace = route(&config, &trace_request);
+        assert_eq!(trace.status, 200);
+        let body = String::from_utf8_lossy(&trace.body);
+        crate::json::Value::parse(&body).expect("history trace must be valid JSON");
+        assert!(body.contains("\"trace\":{\"day\":3,\"slots\":["));
+        assert!(body.contains("\"contacts\":["));
+        assert!(!body.contains("\"slots\":[]"));
 
         fs::remove_dir_all(&root).unwrap();
     }

@@ -123,6 +123,42 @@ impl Session {
         viewer::relations_json_from_university(&self.university, stable_id)
     }
 
+    /// Exact seats and contacts for one day.  The day is replayed from the
+    /// previous checkpoint, so the result is read-only and independent of the
+    /// session's current position.  No history files are rewritten.
+    pub fn trace_json(&self, day: u32) -> Result<String, String> {
+        let day = day.min(self.days_total);
+        if day == 0 {
+            return Ok(viewer::trace_json_from_university(&self.university, 0, &[]));
+        }
+        let mut university = self.university_at(day - 1)?;
+        let Some((_, trace)) = university.step_day_traced() else {
+            return Err("the academic calendar ended before the requested day".to_string());
+        };
+        Ok(viewer::trace_json_from_university(&university, day, &trace))
+    }
+
+    fn university_at(&self, target: u32) -> Result<University, String> {
+        if let Some(history) = &self.history {
+            return history.load(target).map_err(|error| error.to_string());
+        }
+        let checkpoint = self
+            .checkpoints
+            .iter()
+            .filter(|(day, _)| *day <= target)
+            .max_by_key(|(day, _)| *day)
+            .map(|(_, bytes)| bytes.clone())
+            .ok_or_else(|| "demo has no checkpoint at or before this day".to_string())?;
+        let mut university =
+            University::from_snapshot(&checkpoint).map_err(|error| format!("snapshot: {error}"))?;
+        while university.days_completed() < target {
+            if university.step_day().is_none() {
+                return Err("the academic calendar ended before the requested day".to_string());
+            }
+        }
+        Ok(university)
+    }
+
     /// Moves the session to `target` and returns the reached day.
     pub fn seek(&mut self, target: u32) -> Result<u32, String> {
         let target = target.min(self.days_total);

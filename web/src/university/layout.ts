@@ -1,4 +1,4 @@
-import type { ViewerAgent, ViewerRoom } from './types'
+import type { TraceRoom, ViewerAgent, ViewerRoom } from './types'
 
 const FACULTIES = ['П', 'Ф', 'Р', 'М', 'Эк']
 
@@ -551,6 +551,40 @@ export function placeAgents(
     placed.push(...placeGym(gymAgents, layout))
   }
 
+  return placed
+}
+
+/// Exact placement from the simulation's seat maps.  Unlike `placeAgents`,
+/// this never invents a room from the schedule: only agents recorded by the
+/// seating algorithm are shown, at their real seat indices.
+export function placeTraceAgents(
+  layout: CampusLayout,
+  agents: ViewerAgent[],
+  rooms: TraceRoom[],
+): PlacedAgent[] {
+  if (rooms.length === 0) return []
+  const byStable = new Map(agents.map((agent) => [agent.stable_id, agent]))
+  const placed: PlacedAgent[] = []
+  for (const room of rooms) {
+    const box = layout.byId.get(room.room)
+    if (!box) continue
+    const wide = box.room.kind === 'Corridor' || box.room.kind === 'Gym'
+    for (const [seat, stableId] of room.seats) {
+      const agent = byStable.get(stableId)
+      const point = box.seats[seat]
+      if (!agent || !point) continue
+      placed.push({
+        agent,
+        x: point.x,
+        y: point.y,
+        radius: NODE_RADIUS,
+        roomId: room.room,
+        section: box.room.kind === 'Gym' ? sectionOfSeat(seat) : 0,
+        seatIndex: seat,
+        cols: wide ? GYM_COLS : ROOM_COLS,
+      })
+    }
+  }
   return placed
 }
 

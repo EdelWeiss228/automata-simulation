@@ -72,6 +72,15 @@ pub struct UniversityDay {
     pub rotation: Option<RotationReport>,
 }
 
+/// Seats and contacts of one day slot.  Produced only by
+/// [`University::step_day_traced`]; regular runs do not allocate it.
+#[derive(Clone, Debug)]
+pub struct SlotTrace {
+    pub slot_id: u32,
+    pub rooms: BTreeMap<String, SeatMap>,
+    pub interactions: Vec<UniversityInteraction>,
+}
+
 impl UniversityDay {
     pub fn count(&self, outcome: Outcome) -> usize {
         self.interactions
@@ -248,6 +257,20 @@ impl University {
 
     /// Processes the next simulated day.  Returns `None` after 1213 days.
     pub fn step_day(&mut self) -> Option<UniversityDay> {
+        self.step_day_inner(None)
+    }
+
+    /// Same as [`Self::step_day`], but also records the seat map and the
+    /// actual contacts of every teaching slot.  The viewer replays one day
+    /// from a checkpoint with this method, so the map shows the simulation's
+    /// real seats instead of a schedule-based approximation.
+    pub fn step_day_traced(&mut self) -> Option<(UniversityDay, Vec<SlotTrace>)> {
+        let mut traces = Vec::new();
+        let day = self.step_day_inner(Some(&mut traces))?;
+        Some((day, traces))
+    }
+
+    fn step_day_inner(&mut self, mut traces: Option<&mut Vec<SlotTrace>>) -> Option<UniversityDay> {
         let day = self.calendar.next_day()?;
         self.last_day = Some(day);
 
@@ -296,22 +319,28 @@ impl University {
                 self.current_rooms.clear();
             }
 
-            match *slot {
-                DaySlot::Pair(pair) => {
-                    interactions.extend(self.process_pair(weekday, pair as usize - 1, slot_id));
-                }
-                DaySlot::Break => {
-                    interactions.extend(self.process_break(slot_id));
-                }
-                DaySlot::Gym => {
-                    interactions.extend(self.process_gym(slot_id));
-                }
+            let slot_interactions = match *slot {
+                DaySlot::Pair(pair) => self.process_pair(weekday, pair as usize - 1, slot_id),
+                DaySlot::Break => self.process_break(slot_id),
+                DaySlot::Gym => self.process_gym(slot_id),
                 DaySlot::Cleanup => {
                     self.process_cleanup();
                     self.world.daily_maintenance();
                     self.sync_emotions_to_population();
+                    Vec::new()
                 }
+            };
+
+            if !matches!(slot, DaySlot::Cleanup)
+                && let Some(traces) = traces.as_deref_mut()
+            {
+                traces.push(SlotTrace {
+                    slot_id,
+                    rooms: self.current_rooms.clone(),
+                    interactions: slot_interactions.clone(),
+                });
             }
+            interactions.extend(slot_interactions);
         }
 
         self.days_completed += 1;
@@ -703,6 +732,51 @@ mod tests {
                 other => panic!("unexpected interaction slot {other}"),
             }
         }
+    }
+
+    #[test]
+    fn traced_day_keeps_the_state_and_reports_real_seats() {
+        let mut plain = university();
+        let mut traced = university();
+        plain.step_day();
+        traced.step_day();
+
+        let (day, traces) = traced.step_day_traced().expect("monday");
+        let plain_day = plain.step_day().expect("monday");
+        assert_eq!(traced.state_hash(), plain.state_hash());
+        assert_eq!(day.interactions, plain_day.interactions);
+        let traced_events: Vec<_> = traces
+            .iter()
+            .flat_map(|slot| slot.interactions.iter().cloned())
+            .collect();
+        assert_eq!(traced_events, day.interactions);
+
+        assert_eq!(traces.len(), 8);
+        assert_eq!(
+            traces.iter().map(|slot| slot.slot_id).collect::<Vec<_>>(),
+            (1..=8).collect::<Vec<_>>()
+        );
+        let mut total_seated = 0;
+        for slot in &traces {
+            let seated: std::collections::BTreeSet<usize> = slot
+                .rooms
+                .values()
+                .flat_map(|map| map.occupied().map(|(_, agent)| agent))
+                .collect();
+            total_seated += seated.len();
+            for map in slot.rooms.values() {
+                let mut seats = std::collections::BTreeSet::new();
+                for (seat, _) in map.occupied() {
+                    assert!(seats.insert(seat), "seat {seat} is used twice");
+                }
+            }
+            for event in &slot.interactions {
+                assert_eq!(event.slot_id, slot.slot_id);
+                assert!(seated.contains(&event.from.index()));
+                assert!(seated.contains(&event.to.index()));
+            }
+        }
+        assert!(total_seated > 0);
     }
 
     #[test]

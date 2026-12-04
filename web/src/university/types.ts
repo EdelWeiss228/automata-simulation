@@ -123,6 +123,33 @@ export interface DemoSummary {
   demo: boolean
 }
 
+export interface TraceRoom {
+  room: string
+  /** `[seat index, stable agent id]` pairs recorded by the simulation. */
+  seats: [number, number][]
+}
+
+export interface TraceContact {
+  from: number
+  to: number
+  outcome: 'success' | 'refusal' | 'failure'
+}
+
+export interface TraceSlot {
+  slot_id: number
+  rooms: TraceRoom[]
+  contacts: TraceContact[]
+}
+
+export interface DayTrace {
+  day: number
+  slots: TraceSlot[]
+}
+
+export interface TraceResponse {
+  trace: DayTrace
+}
+
 export interface SessionResponse {
   session: SessionInfo
   request?: DemoSummary

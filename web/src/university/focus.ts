@@ -205,13 +205,35 @@ export function buildFocusScene(
 
 export function placeFocusAgents(
   scene: FocusScene,
-  agents: PlacedAgent['agent'][],
+  agents: PlacedAgent[],
 ): PlacedAgent[] {
   const sorted = [...agents].sort(
-    (left, right) => left.stable_id - right.stable_id,
+    (left, right) => left.seatIndex - right.seatIndex,
   )
-  return sorted.slice(0, scene.seats.length).map((agent, index) => ({
-    agent,
+  if (!scene.dense) {
+    // The desk scene builds one chair per capacity slot, so the simulation's
+    // seat index points at the real chair.
+    return sorted.flatMap((item) => {
+      const seat = scene.seats[item.seatIndex]
+      if (!seat) return []
+      return [
+        {
+          ...item,
+          x: seat.x,
+          y: seat.y,
+          radius: scene.radius,
+          roomId: scene.roomId,
+          section: 0,
+          seatIndex: item.seatIndex,
+          cols: scene.cols,
+        },
+      ]
+    })
+  }
+  // Large halls and the gym use a compact display grid.  The set of agents is
+  // still exact; only their visual coordinates are compressed.
+  return sorted.slice(0, scene.seats.length).map((item, index) => ({
+    ...item,
     x: scene.seats[index].x,
     y: scene.seats[index].y,
     radius: scene.radius,
