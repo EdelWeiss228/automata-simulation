@@ -6,7 +6,7 @@
 //!
 //! `pair 1, break 1, pair 2, break 2, pair 3, break 3, pair 4, gym, cleanup`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use automata_core::DeterministicRng;
 
@@ -134,11 +134,13 @@ impl ScheduleBook {
     ///
     /// Bachelors are built stream by stream: the four groups of a stream share
     /// the same 30 % lecture flags, but each group has its own seminar room.
-    /// Masters receive one of the random schedules across the whole campus.
+    /// Masters receive a random schedule across the whole campus, constrained
+    /// by the free seats of every room at that pair.
     pub fn generate_initial(
         &mut self,
         campus: &Campus,
         start_year: i32,
+        population: &Population,
         rng: &mut DeterministicRng,
     ) {
         for faculty in BACHELOR_FACULTIES {
@@ -178,127 +180,83 @@ impl ScheduleBook {
             }
         }
 
+        let sizes = group_sizes(population);
+        let mut usage = self.usage_for_active(&sizes);
         for direction in MASTER_DIRECTIONS {
             for course_year in 1..=MASTER_YEARS {
                 let enrollment_year = start_year - i32::from(course_year - 1);
                 let group = master_group_id(direction, enrollment_year);
-                self.ensure_master_schedule(campus, &group, rng);
+                if self.schedules.contains_key(&group) {
+                    continue;
+                }
+                let size = sizes.get(group.as_str()).copied().unwrap_or(0);
+                let schedule = build_open_schedule(campus, size, &usage, rng);
+                add_usage(&mut usage, &schedule, size);
+                self.insert(group, schedule);
             }
         }
     }
 
     /// Schedule for a group that appears after an academic rotation.
     ///
-    /// v2 regenerates a fresh bachelor group in the same way as a master
-    /// cohort: random rooms across the whole campus.  The original fallback
-    /// referenced a non-existent `Aud_<faculty>_<year>_<group>_L` room; v3
-    /// uses the real lecture hall of that faculty and year.
-    pub fn ensure_bachelor_schedule(
+    /// v2 regenerates fresh bachelor and master groups with random rooms across
+    /// the whole campus.  v3 keeps that distribution but only considers rooms
+    /// whose already scheduled groups leave enough free seats for the new
+    /// cohort; the viewer must never show more attendees than chairs.
+    fn ensure_open_schedule(
         &mut self,
         campus: &Campus,
         group: &str,
+        size: u32,
+        usage: &mut RoomUsage,
         rng: &mut DeterministicRng,
     ) -> bool {
         if self.schedules.contains_key(group) {
             return false;
         }
-
-        let parts: Vec<&str> = group.split('-').collect();
-        if parts.len() != 3 {
-            return false;
-        }
-        let (faculty, suffix) = (parts[0], parts[1]);
-
-        let mut schedule = WeekSchedule::empty();
-        for weekday in 0..WEEKDAYS {
-            for pair in 0..PAIRS_PER_DAY {
-                let room = if rng.next_f32() < 0.15 {
-                    None
-                } else if rng.next_f32() < 0.3 {
-                    random_room(campus.lecture_rooms(), rng)
-                } else if rng.next_f32() < 0.1 {
-                    Some(GYM_ID.to_string())
-                } else {
-                    random_room(campus.seminar_rooms(), rng)
-                };
-                schedule.set_pair(weekday, pair, room);
-            }
-        }
-
-        // If the random choice ever leaves a pair without a room, fall back to
-        // the real lecture hall of this faculty instead of a phantom id.
-        if campus.lecture_rooms().is_empty() {
-            return false;
-        }
-        let fallback = format!("Aud_{faculty}_{suffix}_L");
-        for weekday in 0..WEEKDAYS {
-            for pair in 0..PAIRS_PER_DAY {
-                if schedule.days()[weekday][pair].is_none() {
-                    continue;
-                }
-                if schedule
-                    .pair(weekday, pair)
-                    .is_some_and(|room| !campus.contains(room))
-                {
-                    schedule.set_pair(weekday, pair, Some(fallback.clone()));
-                }
-            }
-        }
-
-        self.insert(group, schedule);
-        true
-    }
-
-    pub fn ensure_master_schedule(
-        &mut self,
-        campus: &Campus,
-        group: &str,
-        rng: &mut DeterministicRng,
-    ) -> bool {
-        if self.schedules.contains_key(group) {
-            return false;
-        }
-
-        let mut schedule = WeekSchedule::empty();
-        for weekday in 0..WEEKDAYS {
-            for pair in 0..PAIRS_PER_DAY {
-                let room = if rng.next_f32() < 0.15 {
-                    None
-                } else if rng.next_f32() < 0.3 {
-                    random_room(campus.lecture_rooms(), rng)
-                } else if rng.next_f32() < 0.1 {
-                    Some(GYM_ID.to_string())
-                } else {
-                    random_room(campus.seminar_rooms(), rng)
-                };
-                schedule.set_pair(weekday, pair, room);
-            }
-        }
-
+        let schedule = build_open_schedule(campus, size, usage, rng);
+        add_usage(usage, &schedule, size);
         self.insert(group, schedule);
         true
     }
 
     /// Ensures every active group of `population` has a schedule.  New groups
     /// after rotation are bachelor cohorts (contain a dash-separated year) or
-    /// master cohorts; both generators are idempotent.
+    /// master cohorts; both generators are idempotent and capacity-aware.
     pub fn ensure_for_population(
         &mut self,
         campus: &Campus,
         population: &Population,
         rng: &mut DeterministicRng,
     ) {
+        let sizes = group_sizes(population);
+        let mut usage = self.usage_for_active(&sizes);
+        let mut seen = BTreeSet::new();
+
         for student in &population.students {
-            if self.schedules.contains_key(&student.group) {
+            let group = student.group.as_str();
+            if !seen.insert(group) {
                 continue;
             }
-            let is_master = student.degree == automata_core::Degree::Master;
-            if is_master {
-                self.ensure_master_schedule(campus, &student.group, rng);
-            } else {
-                self.ensure_bachelor_schedule(campus, &student.group, rng);
+            if self.schedules.contains_key(group) {
+                continue;
+            }
+            let size = sizes.get(group).copied().unwrap_or(0);
+            self.ensure_open_schedule(campus, group, size, &mut usage, rng);
+        }
+    }
+
+    /// Builds the per-room headcount of every active group.  Schedules of
+    /// graduated cohorts are ignored: `retain_active` removes them right after
+    /// the rotation that creates the new cohorts.
+    fn usage_for_active(&self, sizes: &BTreeMap<&str, u32>) -> RoomUsage {
+        let mut usage = RoomUsage::new();
+        for (group, schedule) in self.entries() {
+            if let Some(&size) = sizes.get(group) {
+                add_usage(&mut usage, schedule, size);
             }
         }
+        usage
     }
 
     /// Drops the schedules of graduated cohorts, as v2 does after rotation.
@@ -313,11 +271,183 @@ impl ScheduleBook {
     }
 }
 
-fn random_room(rooms: &[String], rng: &mut DeterministicRng) -> PairRoom {
-    if rooms.is_empty() {
+/// Scheduled headcount per weekday, pair and room.
+type RoomUsage = BTreeMap<(usize, usize), BTreeMap<String, u32>>;
+
+fn group_sizes(population: &Population) -> BTreeMap<&str, u32> {
+    let mut sizes = BTreeMap::new();
+    for student in &population.students {
+        *sizes.entry(student.group.as_str()).or_insert(0) += 1;
+    }
+    sizes
+}
+
+fn add_usage(usage: &mut RoomUsage, schedule: &WeekSchedule, size: u32) {
+    if size == 0 {
+        return;
+    }
+    for weekday in 0..WEEKDAYS {
+        for pair in 0..PAIRS_PER_DAY {
+            if let Some(room) = schedule.pair(weekday, pair) {
+                *usage
+                    .entry((weekday, pair))
+                    .or_default()
+                    .entry(room.to_string())
+                    .or_insert(0) += size;
+            }
+        }
+    }
+}
+
+fn room_fits(
+    campus: &Campus,
+    usage: &RoomUsage,
+    weekday: usize,
+    pair: usize,
+    room: &str,
+    size: u32,
+) -> bool {
+    let Some(info) = campus.room(room) else {
+        return false;
+    };
+    let used = usage
+        .get(&(weekday, pair))
+        .and_then(|rooms| rooms.get(room))
+        .copied()
+        .unwrap_or(0);
+    used.saturating_add(size) <= info.capacity as u32
+}
+
+fn pick_room(
+    campus: &Campus,
+    usage: &RoomUsage,
+    rooms: &[String],
+    weekday: usize,
+    pair: usize,
+    size: u32,
+    rng: &mut DeterministicRng,
+) -> Option<String> {
+    let candidates: Vec<&String> = rooms
+        .iter()
+        .filter(|room| room_fits(campus, usage, weekday, pair, room, size))
+        .collect();
+    if candidates.is_empty() {
         return None;
     }
-    Some(rooms[(rng.next_u64() % rooms.len() as u64) as usize].clone())
+    let index = (rng.next_u64() % candidates.len() as u64) as usize;
+    Some(candidates[index].clone())
+}
+
+fn gym_free(
+    campus: &Campus,
+    usage: &RoomUsage,
+    weekday: usize,
+    pair: usize,
+    size: u32,
+) -> PairRoom {
+    room_fits(campus, usage, weekday, pair, GYM_ID, size).then(|| GYM_ID.to_string())
+}
+
+/// Picks a random room for one pair, preserving v2's 15 % windows, 30 %
+/// lectures, 10 % gym and the rest seminars.  If the preferred kind is full,
+/// the other academic rooms are tried before the pair becomes a window.
+fn choose_pair_room(
+    campus: &Campus,
+    usage: &RoomUsage,
+    weekday: usize,
+    pair: usize,
+    size: u32,
+    rng: &mut DeterministicRng,
+) -> PairRoom {
+    if rng.next_f32() < 0.15 {
+        return None;
+    }
+
+    if rng.next_f32() < 0.3 {
+        pick_room(
+            campus,
+            usage,
+            campus.lecture_rooms(),
+            weekday,
+            pair,
+            size,
+            rng,
+        )
+        .or_else(|| {
+            pick_room(
+                campus,
+                usage,
+                campus.seminar_rooms(),
+                weekday,
+                pair,
+                size,
+                rng,
+            )
+        })
+        .or_else(|| gym_free(campus, usage, weekday, pair, size))
+    } else if rng.next_f32() < 0.1 {
+        gym_free(campus, usage, weekday, pair, size)
+            .or_else(|| {
+                pick_room(
+                    campus,
+                    usage,
+                    campus.lecture_rooms(),
+                    weekday,
+                    pair,
+                    size,
+                    rng,
+                )
+            })
+            .or_else(|| {
+                pick_room(
+                    campus,
+                    usage,
+                    campus.seminar_rooms(),
+                    weekday,
+                    pair,
+                    size,
+                    rng,
+                )
+            })
+    } else {
+        pick_room(
+            campus,
+            usage,
+            campus.seminar_rooms(),
+            weekday,
+            pair,
+            size,
+            rng,
+        )
+        .or_else(|| {
+            pick_room(
+                campus,
+                usage,
+                campus.lecture_rooms(),
+                weekday,
+                pair,
+                size,
+                rng,
+            )
+        })
+        .or_else(|| gym_free(campus, usage, weekday, pair, size))
+    }
+}
+
+fn build_open_schedule(
+    campus: &Campus,
+    size: u32,
+    usage: &RoomUsage,
+    rng: &mut DeterministicRng,
+) -> WeekSchedule {
+    let mut schedule = WeekSchedule::empty();
+    for weekday in 0..WEEKDAYS {
+        for pair in 0..PAIRS_PER_DAY {
+            let room = choose_pair_room(campus, usage, weekday, pair, size, rng);
+            schedule.set_pair(weekday, pair, room);
+        }
+    }
+    schedule
 }
 
 #[cfg(test)]
@@ -327,11 +457,25 @@ mod tests {
 
     fn fixture() -> (Campus, ScheduleBook, DeterministicRng, Population) {
         let campus = Campus::new(2024);
+        let population = Population::new(PopulationConfig::default());
         let mut rng = DeterministicRng::new(7);
         let mut book = ScheduleBook::new();
-        book.generate_initial(&campus, 2024, &mut rng);
-        let population = Population::new(PopulationConfig::default());
+        book.generate_initial(&campus, 2024, &population, &mut rng);
         (campus, book, rng, population)
+    }
+
+    fn assert_capacity(campus: &Campus, book: &ScheduleBook, population: &Population) {
+        let sizes = group_sizes(population);
+        let usage = book.usage_for_active(&sizes);
+        for ((weekday, pair), rooms) in usage {
+            for (room, headcount) in rooms {
+                let capacity = campus.room(&room).expect("scheduled room exists").capacity as u32;
+                assert!(
+                    headcount <= capacity,
+                    "{room}, day {weekday}, pair {pair}: {headcount} attendees, {capacity} seats"
+                );
+            }
+        }
     }
 
     #[test]
@@ -391,16 +535,34 @@ mod tests {
     #[test]
     fn generation_is_reproducible() {
         let campus = Campus::new(2024);
+        let population = Population::new(PopulationConfig::default());
         let mut left_rng = DeterministicRng::new(999);
         let mut right_rng = DeterministicRng::new(999);
         let mut left = ScheduleBook::new();
         let mut right = ScheduleBook::new();
-        left.generate_initial(&campus, 2024, &mut left_rng);
-        right.generate_initial(&campus, 2024, &mut right_rng);
+        left.generate_initial(&campus, 2024, &population, &mut left_rng);
+        right.generate_initial(&campus, 2024, &population, &mut right_rng);
 
         assert_eq!(left.len(), right.len());
         for group in left.groups() {
             assert_eq!(left.get(group), right.get(group));
+        }
+    }
+
+    #[test]
+    fn initial_schedules_never_exceed_room_capacity() {
+        let (campus, book, _, population) = fixture();
+        assert_capacity(&campus, &book, &population);
+    }
+
+    #[test]
+    fn rotation_schedules_never_exceed_room_capacity() {
+        let (campus, mut book, mut rng, mut population) = fixture();
+        for year in 2025..=2027 {
+            population.rotate(year);
+            book.ensure_for_population(&campus, &population, &mut rng);
+            book.retain_active(&population);
+            assert_capacity(&campus, &book, &population);
         }
     }
 

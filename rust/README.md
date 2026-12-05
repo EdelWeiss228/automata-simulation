@@ -147,9 +147,10 @@ and no detail logs: 4,294,325 contacts, 3 rotations, hash
 `0x79f5809385358043`, ~58 s including 30-day snapshots.
 
 After the semantic master-direction mapping (`М→ММ`, `П→ПМ`, `Р→РМ`,
-`Эк→ЭкМ`, `Ф→ПО`, `ГП` — random), the same in-memory baseline produces
-4,307,678 contacts and hash `0xa693f4c80dcb7257`.  Existing completed runs
-keep their manifests and snapshots.
+`Эк→ЭкМ`, `Ф→ПО`, `ГП` — random) and capacity-aware room selection for
+post-rotation cohorts, the same in-memory baseline produces 4,303,111
+contacts and hash `0x9b606924bf17ad03`.  Existing completed runs keep their
+manifests and snapshots; the new generator only affects new runs and demos.
 
 The first production run, `Run55_Erudition_EMPTY` (seed 42, EMPTY), wrote
 1.7 GB of CSV and all ClickHouse tables: 4,229,700 contacts, 3 rotations,

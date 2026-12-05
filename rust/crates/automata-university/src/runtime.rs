@@ -150,7 +150,7 @@ impl University {
         let mut rng = DeterministicRng::new(config.seed ^ UNIVERSITY_STREAM);
         let campus = Campus::with_capacities(config.start_year, capacities);
         let mut schedules = ScheduleBook::new();
-        schedules.generate_initial(&campus, config.start_year, &mut rng);
+        schedules.generate_initial(&campus, config.start_year, &population, &mut rng);
 
         let world = World::from_specs(
             population.to_specs(),
@@ -925,9 +925,9 @@ mod tests {
         assert_eq!(days, TOTAL_DAYS);
         assert_eq!(sundays, 173);
         assert_eq!(rotations, 3);
-        assert_eq!(interactions, 4_307_678);
+        assert_eq!(interactions, 4_303_111);
         assert_eq!(university.population.bachelors(), 1500);
         assert_eq!(university.population.masters(), 120);
-        assert_eq!(university.state_hash(), 0xa693_f4c8_0dcb_7257);
+        assert_eq!(university.state_hash(), 0x9b60_6924_bf17_ad03);
     }
 }
